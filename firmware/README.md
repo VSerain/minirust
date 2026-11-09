@@ -46,5 +46,6 @@ decoders/              décodeurs écrits en Rust (FLAC), testés sur PC, pas en
 L'image produite contient des éléments FiiO : garde-la pour ton usage, ne la redistribue pas.
 Sans `src/stock/`, le firmware démarre quand même, en WAV seulement et avec des aplats.
 
-**Ne pas flasher sur un vrai lecteur** : l'image produite ne contient ni l'en-tête
-complet ni le CRC d'une vraie mise à jour, et le code n'a jamais tourné sur du matériel.
+**Pas encore sûr sur un vrai lecteur** : l'image a la taille, l'en-tête et le CRC d'une vraie
+mise à jour, mais le code n'a jamais tourné sur du matériel. Commencer par `../diag/`, et
+uniquement en MaskRom (voir le README à la racine).
