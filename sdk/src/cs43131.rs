@@ -1,0 +1,218 @@
+//! Les deux DAC CS43131, un par voie (gauche et droite), sur le bus I2C0.
+//!
+//! Le DAC transforme le son numérique en signal analogique. C'est lui qui gère le
+//! volume : la balance consiste simplement à atténuer une voie plus que l'autre.
+//! Ses registres ont des adresses de 24 bits, appelées MAP.
+use crate::gpio::Pin;
+use crate::i2c::{self, Error, I2C0};
+use crate::clock;
+
+/// Haute seulement pendant la mise en route : l'origine la remet à 0 une fois les puces
+/// réglées, et le son continue. Ce n'est donc pas leur alimentation ; son rôle exact est
+/// inconnu.
+const STARTUP: Pin = Pin::new(2, 0);
+const RESET: Pin = Pin::new(2, 1);
+const ENABLE: Pin = Pin::new(2, 2);
+const RESET_PULSES: u32 = 1;
+/// L'origine attend 1,4 ms, 0,6 ms puis 5,4 ms entre ces étapes ; 10 ms laissent de la marge.
+const RESET_MS: u32 = 10;
+
+pub const LEFT: u8 = 0x60;
+pub const RIGHT: u8 = 0x66;
+const PCM_VOLUME_B: u32 = 0x090001;
+const PCM_VOLUME_A: u32 = 0x090002;
+const CONTROL_AUTO_INCREMENT: u8 = 0x01;
+
+/// L'atténuation se compte par pas de 0,5 dB ; cette valeur coupe le son.
+pub const MUTED: u8 = 0xFF;
+
+/// Réglages écrits au premier morceau par le firmware d'origine : adresse, puis valeur pour
+/// la puce de gauche et celle de droite.
+const INIT: &[(u32, u8, u8)] = &[
+    (0x0B0000, 0x1F, 0x1F),
+    (0x020052, 0x02, 0x02),
+    (0x0F0010, 0xE7, 0xE7),
+    (0x020000, 0xF6, 0xF6),
+    (0x01000C, 0x04, 0x04),
+    (0x040010, 0x01, 0x01),
+    (0x040011, 0x00, 0x00),
+    (0x040012, 0x08, 0x08),
+    (0x040013, 0x00, 0x00),
+    (0x040014, 0x1F, 0x1F),
+    (0x040015, 0x00, 0x00),
+    (0x040016, 0x3F, 0x3F),
+    (0x040017, 0x00, 0x00),
+    (0x040018, 0x0C, 0x0C),
+    (0x040019, 0x0A, 0x0A),
+    (0x050000, 0x00, 0x00),
+    (0x050001, 0x00, 0x00),
+    (0x05000A, 0x07, 0x0F),
+    (0x05000B, 0x07, 0x0F),
+    (0x090000, 0x02, 0x02),
+    (0x090001, 0x00, 0x00),
+    (0x090002, 0x00, 0x00),
+    (0x090003, 0xEC, 0xEC),
+    (0x090004, 0x00, 0x00),
+    (0x180009, 0x2F, 0x2F),
+    (0x18000A, 0xB4, 0xB4),
+    (0x18000B, 0x25, 0x25),
+    (0x18000C, 0x80, 0x80),
+    (0x18000F, 0x55, 0x55),
+    (0x180010, 0xFA, 0xFA),
+    (0x180019, 0x2F, 0x2F),
+    (0x18001A, 0xB4, 0xB4),
+    (0x18001B, 0x25, 0x25),
+    (0x18001C, 0x80, 0x80),
+    (0x18001F, 0x4E, 0x4E),
+    (0x180020, 0xFD, 0xFD),
+    (0x180029, 0x2F, 0x2F),
+    (0x18002A, 0xB4, 0xB4),
+    (0x18002B, 0x25, 0x25),
+    (0x18002C, 0x80, 0x80),
+    (0x18002F, 0x7C, 0x7C),
+    (0x180030, 0xFD, 0xFD),
+    (0x180039, 0x2F, 0x2F),
+    (0x18003A, 0xB4, 0xB4),
+    (0x18003B, 0x25, 0x25),
+    (0x18003C, 0x80, 0x80),
+    (0x18003F, 0x52, 0x52),
+    (0x180040, 0xFE, 0xFE),
+    (0x0B0000, 0x1F, 0x1F),
+    (0x080000, 0x31, 0x31),
+    (0x0D0000, 0x04, 0x04),
+    (0x0D0001, 0x00, 0x00),
+    (0x0F0010, 0x87, 0x87),
+    (0x0F0011, 0x07, 0x07),
+    (0x010006, 0x04, 0x04),
+    (0x01000D, 0x02, 0x02),
+    (0x010010, 0x99, 0x99),
+    (0x180000, 0x45, 0x45),
+    (0x010010, 0x00, 0x00),
+    (0x020000, 0xB6, 0xB6),
+    (0x010010, 0x99, 0x99),
+    (0x080032, 0x20, 0x20),
+    (0x020000, 0xA6, 0xA6),
+    (0x080032, 0x00, 0x00),
+    (0x010010, 0x00, 0x00),
+    (0x05000A, 0x07, 0x0F),
+    (0x05000B, 0x07, 0x0F),
+    (0x01000B, 0x01, 0x01),
+    (0x090001, 0x69, 0x69),
+    (0x090002, 0x69, 0x69),
+    (0x05000A, 0x07, 0x0F),
+    (0x05000B, 0x07, 0x0F),
+];
+
+/// Met les deux puces en route et sort leur reset, dans l'ordre du firmware d'origine.
+fn power_on() {
+    STARTUP.output(true);
+    RESET.output(true);
+    ENABLE.output(true);
+    clock::delay_ms(RESET_MS);
+    // Une impulsion basse, une haute, puis la ligne reste basse : relevé sur l'origine.
+    for _ in 0..RESET_PULSES {
+        RESET.output(false);
+        clock::delay_ms(RESET_MS);
+        RESET.output(true);
+        clock::delay_ms(RESET_MS);
+    }
+    RESET.output(false);
+    clock::delay_ms(RESET_MS);
+}
+
+/// Allume les puces et envoie leurs réglages de démarrage.
+pub fn init() -> Result<(), Error> {
+    power_on();
+    i2c::setup_i2c0();
+    for (map, left, right) in INIT {
+        write(LEFT, *map, *left)?;
+        write(RIGHT, *map, *right)?;
+    }
+    // Comme l'origine au démarrage du flux, avant le volume.
+    STARTUP.set(false);
+    Ok(())
+}
+
+/// Écrit un registre, désigné par son adresse MAP de 24 bits.
+pub fn write(chip: u8, map: u32, value: u8) -> Result<(), Error> {
+    i2c::write(I2C0, chip, &[(map >> 16) as u8, (map >> 8) as u8, map as u8, CONTROL_AUTO_INCREMENT, value])
+}
+
+/// Lit un registre.
+pub fn read(chip: u8, map: u32) -> Result<u8, Error> {
+    i2c::write(I2C0, chip, &[(map >> 16) as u8, (map >> 8) as u8, map as u8, CONTROL_AUTO_INCREMENT])?;
+    let mut value = [0];
+    i2c::read(I2C0, chip, &mut value)?;
+    Ok(value[0])
+}
+
+/// Règle le volume numérique d'une puce (0 = le plus fort).
+pub fn set_volume(chip: u8, attenuation: u8) -> Result<(), Error> {
+    write(chip, PCM_VOLUME_B, attenuation)?;
+    write(chip, PCM_VOLUME_A, attenuation)
+}
+
+/// Coupe le son des deux puces. Le volume suivant le rétablit.
+pub fn mute() -> Result<(), Error> {
+    set_volume(LEFT, MUTED)?;
+    set_volume(RIGHT, MUTED)
+}
+
+/// Règle les deux voies avec un écart de `balance` pas (positif : favorise la droite).
+pub fn set_volume_balance(attenuation: u8, balance: i8) -> Result<(), Error> {
+    let left = attenuation.saturating_add(balance.max(0) as u8);
+    let right = attenuation.saturating_add((-balance.max(i8::MIN + 1)).max(0) as u8);
+    set_volume(LEFT, left)?;
+    set_volume(RIGHT, right)
+}
+
+/// Filtre numérique du DAC, valeurs du registre relevées sur le firmware d'origine.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    FastMinimumPhase,
+    FastLinearPhase,
+    SlowMinimumPhase,
+    SlowLinearPhase,
+    /// Suréchantillonnage désactivé.
+    NoOversampling,
+}
+
+/// Gain de la sortie casque.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gain {
+    Low,
+    High,
+}
+
+const MAP_FILTER: u32 = 0x09_0000;
+const MAP_RATE: u32 = 0x01_000B;
+const MAP_GAIN: u32 = 0x08_0000;
+
+/// Annonce la fréquence d'échantillonnage aux deux puces.
+pub fn set_rate(code: u8) -> Result<(), Error> {
+    write(LEFT, MAP_RATE, code)?;
+    write(RIGHT, MAP_RATE, code)
+}
+
+/// Choisit le filtre numérique des deux puces.
+pub fn set_filter(filter: Filter) -> Result<(), Error> {
+    let value = match filter {
+        Filter::FastMinimumPhase => 0x02,
+        Filter::FastLinearPhase => 0x42,
+        Filter::SlowMinimumPhase => 0x82,
+        Filter::SlowLinearPhase => 0xC2,
+        Filter::NoOversampling => 0x22,
+    };
+    write(LEFT, MAP_FILTER, value)?;
+    write(RIGHT, MAP_FILTER, value)
+}
+
+/// Choisit le gain casque des deux puces.
+pub fn set_gain(gain: Gain) -> Result<(), Error> {
+    let value = match gain {
+        Gain::Low => 0x10,
+        Gain::High => 0x31,
+    };
+    write(LEFT, MAP_GAIN, value)?;
+    write(RIGHT, MAP_GAIN, value)
+}

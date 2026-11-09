@@ -1,0 +1,21 @@
+[package]
+name = "echo-diag"
+version = "0.1.0"
+edition = "2021"
+description = "Firmware de diagnostic de l'Echo Mini : processeur, fréquence et RAM du vrai lecteur"
+
+[[bin]]
+name = "echo-diag"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+echo-sdk = { path = "../sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

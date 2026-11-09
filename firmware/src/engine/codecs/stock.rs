@@ -1,0 +1,414 @@
+//! Dialogue avec un décodeur d'origine, sur le cœur 1.
+//!
+//! Le décodeur ne touche pas au stockage : il réclame ses octets au cœur 0 par la
+//! mailbox. Déroulement, relevé sur le firmware d'origine :
+//!
+//! 1. cœur 1 prêt (canal 0) ;
+//! 2. le cœur 0 envoie une fiche du fichier (`FILE_INFO`), puis `OPEN` ;
+//! 3. le décodeur lit ce qu'il veut (`READ`, `SEEK`) et répond `OPENED` ou `FAILED` ;
+//! 4. à chaque `DECODE`, il répond `DECODED` avec une fiche qui pointe vers le son.
+//!
+//! Le son est rendu en entiers 16 bits, ou 24 bits sur trois octets, gauche puis
+//! droite. Il faut le recopier avant le `DECODE` suivant.
+use super::format::Format;
+use super::modules;
+use crate::engine::playback::sink::Sink;
+use crate::engine::storage::fat::Volume;
+use crate::engine::storage::file::File;
+use echo_sdk::mmc::SECTOR;
+use echo_sdk::{core1, mailbox};
+
+const CHANNEL_CONTROL: u32 = 0;
+const CHANNEL_DECODE: u32 = 1;
+const CHANNEL_FILE: u32 = 2;
+
+const CONTROL_READY: u32 = 1;
+const OPEN: u32 = 1;
+const FAILED: u32 = 2;
+const OPENED: u32 = 3;
+const DECODE: u32 = 4;
+const DECODED: u32 = 5;
+const END: u32 = 6;
+/// Saut dans le morceau : la donnée est la position voulue, en millisecondes.
+const SEEK_TO: u32 = 11;
+const SEEK_TO_DONE: u32 = 12;
+const FILE_INFO: u32 = 101;
+const FILE_INFO_DONE: u32 = 102;
+const SEEK: u32 = 105;
+const SEEK_DONE: u32 = 106;
+const READ: u32 = 107;
+const READ_DONE: u32 = 108;
+
+/// Fiche du fichier, dans la RAM du cœur 0. Seuls ces champs sont compris.
+const BITS_PER_KBIT: u32 = 1000;
+const INFO_WORDS: usize = 64;
+const INFO_SIZE: usize = 1;
+const INFO_CODEC: usize = 5;
+const INFO_CODEC_AGAIN: usize = 9;
+const INFO_CONTAINER: usize = 10;
+const CONTAINER_FLAGS_MP4: u32 = 0x0002_0100;
+const CONTAINER_AAC: u32 = 7;
+const CONTAINER_ALAC: u32 = 0xD;
+
+/// Fiche renvoyée par le décodeur, en octets depuis son début.
+const RESULT_POSITION_MS: u32 = 0x00;
+const RESULT_DURATION_MS: u32 = 0x04;
+const RESULT_BITRATE: u32 = 0x08;
+const RESULT_BITS: u32 = 0x0C;
+const RESULT_HERTZ: u32 = 0x10;
+const RESULT_SAMPLES: u32 = 0x1C;
+const RESULT_FRAMES: u32 = 0x20;
+
+/// Demande de lecture : tampon, taille et curseur. En fin de lecture, le cœur 0
+/// remplace la taille par la nouvelle position : le décodeur la garde pour ses calculs.
+const REQUEST_BUFFER: u32 = 0;
+const REQUEST_LENGTH: u32 = 4;
+const REQUEST_CURSOR: u32 = 8;
+/// Demande de déplacement : décalage, origine et curseur.
+const SEEK_OFFSET: u32 = 0;
+const SEEK_ORIGIN: u32 = 4;
+const SEEK_CURSOR: u32 = 8;
+const ORIGIN_START: u32 = 0;
+const ORIGIN_CURRENT: u32 = 1;
+
+/// Secteurs lus à chaque passage, pour garder la main sur les touches et l'audio.
+const SECTORS_PER_PUMP: usize = 8;
+/// Passages sans demande à attendre avant `DECODE`. Le canal fichier n'a qu'un
+/// emplacement, et le décodeur n'attend pas qu'il soit libre : `DECODE` envoyé pendant
+/// une lecture anticipée lui ferait enchaîner des demandes qui s'écrasent.
+const DECODE_QUIET_PUMPS: u32 = 200;
+const FRAMES_PER_PUMP: usize = 128;
+const START_TRIES: u32 = 40_000_000;
+/// Passages sans demande à attendre avant `OPEN`. Entre `FILE_INFO_DONE` et `OPEN`, le
+/// décodeur lit encore : le firmware d'origine ne lui rend rien, sans changer de position.
+const QUIET_PUMPS: u32 = 2000;
+
+static mut INFO: [u32; INFO_WORDS] = [0; INFO_WORDS];
+
+struct Transfer {
+    request: u32,
+    target: u32,
+    left: u32,
+    done: u32,
+    cursor: usize,
+}
+
+pub struct StockCodec {
+    format: Format,
+    file: File,
+    transfer: Option<Transfer>,
+    /// Compte à rebours avant `OPEN`, une fois la fiche reçue par le décodeur.
+    quiet: Option<u32>,
+    /// Vrai entre la fiche et `OPEN` : les lectures ne rendent rien.
+    closed: bool,
+    /// Compte à rebours avant `DECODE`, quand le décodeur attend du travail.
+    decode_in: Option<u32>,
+    /// Vrai entre `DECODE` et sa réponse : le décodeur ne doit pas être dérangé.
+    decoding: bool,
+    /// Saut demandé, envoyé dès que le décodeur est libre.
+    seek_to: Option<u32>,
+    /// Vrai entre `SEEK_TO` et sa réponse.
+    seeking: bool,
+    /// Son reçu, en cours de recopie.
+    waiting: Option<u32>,
+    /// Trames déjà recopiées.
+    taken: usize,
+    finished: bool,
+    hertz: u32,
+    bits: u32,
+    /// Débit annoncé par le décodeur, en bit/s.
+    bitrate: u32,
+    duration_ms: u32,
+}
+
+/// Lit un mot dans une fiche que le cœur 1 a écrite dans sa RAM.
+fn word(address: u32) -> u32 {
+    unsafe { core::ptr::read_volatile(address as *const u32) }
+}
+
+fn set_word(address: u32, value: u32) {
+    unsafe { core::ptr::write_volatile(address as *mut u32, value) };
+}
+
+fn fill_info(format: Format, size: u32) -> u32 {
+    let info = unsafe { &mut *core::ptr::addr_of_mut!(INFO) };
+    info.fill(0);
+    info[INFO_SIZE] = size;
+    info[INFO_CODEC] = format.stock_id();
+    info[INFO_CODEC_AGAIN] = format.stock_id();
+    match format {
+        Format::Aac => {
+            info[0] = CONTAINER_FLAGS_MP4;
+            info[INFO_CONTAINER] = CONTAINER_AAC;
+        }
+        Format::Alac => {
+            info[0] = CONTAINER_FLAGS_MP4;
+            info[INFO_CONTAINER] = CONTAINER_ALAC;
+        }
+        _ => {}
+    }
+    info.as_ptr() as u32
+}
+
+impl StockCodec {
+    /// Lance le décodeur et attend qu'il ait lu l'en-tête du fichier.
+    pub fn open(format: Format, file: File, volume: &mut Volume) -> Option<StockCodec> {
+        core1::hold();
+        mailbox::reset();
+        if !modules::load(format.stock_id()) {
+            return None;
+        }
+        let mut codec = StockCodec {
+            format,
+            file,
+            transfer: None,
+            quiet: None,
+            closed: false,
+            decode_in: Some(DECODE_QUIET_PUMPS),
+            decoding: false,
+            seek_to: None,
+            seeking: false,
+            waiting: None,
+            taken: 0,
+            finished: false,
+            hertz: 0,
+            bits: 0,
+            bitrate: 0,
+            duration_ms: 0,
+        };
+        core1::release();
+        codec.wait_ready()?;
+        mailbox::send(CHANNEL_FILE, FILE_INFO, fill_info(format, codec.file.size()));
+        codec.wait_opened(volume)?;
+        Some(codec)
+    }
+
+    fn wait_ready(&self) -> Option<()> {
+        for _ in 0..START_TRIES {
+            if let Some((CONTROL_READY, _)) = mailbox::receive(CHANNEL_CONTROL) {
+                return Some(());
+            }
+        }
+        None
+    }
+
+    fn wait_opened(&mut self, volume: &mut Volume) -> Option<()> {
+        for _ in 0..START_TRIES {
+            self.serve_file(volume);
+            self.count_down_to_open();
+            match mailbox::receive(CHANNEL_DECODE) {
+                Some((OPENED, result)) => {
+                    self.hertz = word(result + RESULT_HERTZ);
+                    self.bits = word(result + RESULT_BITS);
+                    self.bitrate = word(result + RESULT_BITRATE);
+                    self.duration_ms = word(result + RESULT_DURATION_MS);
+                    return Some(());
+                }
+                Some((FAILED, _)) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn count_down_to_open(&mut self) {
+        match self.quiet {
+            Some(0) => {
+                self.quiet = None;
+                self.closed = false;
+                mailbox::send(CHANNEL_DECODE, OPEN, 0);
+            }
+            Some(left) => self.quiet = Some(left - 1),
+            None => {}
+        }
+    }
+
+    /// Répond aux demandes de fichier du décodeur.
+    fn serve_file(&mut self, volume: &mut Volume) {
+        if self.transfer.is_none() {
+            match mailbox::receive(CHANNEL_FILE) {
+                Some((READ, _)) if self.closed => {
+                    self.quiet = Some(QUIET_PUMPS);
+                    mailbox::send(CHANNEL_FILE, READ_DONE, 0);
+                }
+                Some((READ, request)) => {
+                    self.quiet = self.quiet.map(|_| QUIET_PUMPS);
+                    self.transfer = Some(Transfer {
+                        request,
+                        target: word(request + REQUEST_BUFFER),
+                        left: word(request + REQUEST_LENGTH),
+                        done: 0,
+                        cursor: word(request + REQUEST_CURSOR) as usize,
+                    });
+                }
+                Some((SEEK, request)) => {
+                    let cursor = word(request + SEEK_CURSOR) as usize;
+                    let offset = word(request + SEEK_OFFSET);
+                    let base = match word(request + SEEK_ORIGIN) {
+                        ORIGIN_START => 0,
+                        ORIGIN_CURRENT => self.file.position(cursor),
+                        _ => self.file.size(),
+                    };
+                    self.file.seek(cursor, base.wrapping_add(offset));
+                    mailbox::send(CHANNEL_FILE, SEEK_DONE, 0);
+                }
+                Some((FILE_INFO_DONE, _)) => {
+                    self.quiet = Some(QUIET_PUMPS);
+                    self.closed = matches!(self.format, Format::Ogg | Format::Alac);
+                }
+                _ => {}
+            }
+        }
+        let Some(transfer) = &mut self.transfer else { return };
+        for _ in 0..SECTORS_PER_PUMP {
+            let wanted = transfer.left.min(SECTOR as u32) as usize;
+            let target = (transfer.target + transfer.done) as *mut u8;
+            let count = if wanted == 0 { 0 } else { self.file.read(transfer.cursor, volume, target, wanted) };
+            transfer.done += count as u32;
+            transfer.left -= count as u32;
+            if count == 0 || transfer.left == 0 {
+                set_word(transfer.request + REQUEST_LENGTH, self.file.position(transfer.cursor));
+                mailbox::send(CHANNEL_FILE, READ_DONE, transfer.done);
+                self.transfer = None;
+                // Le décodeur doit avoir traité cette réponse avant de recevoir `OPEN`.
+                self.quiet = self.quiet.map(|_| QUIET_PUMPS);
+                return;
+            }
+        }
+    }
+
+    /// Recopie le son vers la sortie, par tranches pour ne jamais la retarder, puis
+    /// relance le décodage.
+    fn take_block(&mut self, sink: &mut Sink) {
+        let Some(result) = self.waiting else { return };
+        let frames = word(result + RESULT_FRAMES) as usize;
+        let count = (frames - self.taken).min(FRAMES_PER_PUMP).min(sink.free_frames());
+        let samples = word(result + RESULT_SAMPLES) as *const u8;
+        if self.bits == 16 {
+            let bytes = unsafe { core::slice::from_raw_parts(samples.add(self.taken * 4), count * 4) };
+            for f in bytes.chunks_exact(4) {
+                sink.push_16(i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]]));
+            }
+        } else {
+            let bytes = unsafe { core::slice::from_raw_parts(samples.add(self.taken * 6), count * 6) };
+            for f in bytes.chunks_exact(6) {
+                sink.push_24(f[0] as u32 | (f[1] as u32) << 8 | (f[2] as u32) << 16, f[3] as u32 | (f[4] as u32) << 8 | (f[5] as u32) << 16);
+            }
+        }
+        self.taken += count;
+        if self.taken < frames {
+            return;
+        }
+        self.taken = 0;
+        self.waiting = None;
+        // Les décodeurs MP4 ne signalent pas la fin : seule la durée la marque.
+        let mp4 = matches!(self.format, Format::Aac | Format::Alac);
+        if mp4 && word(result + RESULT_POSITION_MS) >= self.duration_ms {
+            self.finished = true;
+        } else {
+            self.decode_in = Some(DECODE_QUIET_PUMPS);
+        }
+    }
+
+    fn count_down_to_decode(&mut self) {
+        if self.transfer.is_some() {
+            self.decode_in = self.decode_in.map(|_| DECODE_QUIET_PUMPS);
+            return;
+        }
+        match self.decode_in {
+            Some(0) => {
+                self.decode_in = None;
+                self.decoding = true;
+                mailbox::send(CHANNEL_DECODE, DECODE, 0);
+            }
+            Some(left) => self.decode_in = Some(left - 1),
+            None => {}
+        }
+    }
+
+    /// Demande un saut à `position_ms`. Le son déjà reçu est abandonné.
+    pub fn seek(&mut self, position_ms: u32) {
+        self.seek_to = Some(position_ms);
+        self.finished = false;
+    }
+
+    /// Envoie le saut demandé dès que le décodeur a fini son travail en cours.
+    fn send_seek(&mut self) {
+        if self.decoding || self.seeking || self.transfer.is_some() {
+            return;
+        }
+        let Some(position) = self.seek_to.take() else { return };
+        self.waiting = None;
+        self.taken = 0;
+        self.decode_in = None;
+        self.seeking = true;
+        mailbox::send(CHANNEL_DECODE, SEEK_TO, position);
+    }
+
+    /// À appeler en boucle : fait avancer la lecture du fichier et le décodage.
+    pub fn pump(&mut self, volume: &mut Volume, sink: &mut Sink) {
+        self.serve_file(volume);
+        match mailbox::receive(CHANNEL_DECODE) {
+            Some((DECODED, result)) => {
+                self.decoding = false;
+                self.waiting = Some(result);
+                // Certains décodeurs ne connaissent le débit qu'après la première trame.
+                if self.bitrate == 0 {
+                    self.bitrate = word(result + RESULT_BITRATE);
+                }
+            }
+            Some((END, _)) => {
+                self.decoding = false;
+                self.finished = true;
+            }
+            Some((SEEK_TO_DONE, _)) => {
+                self.seeking = false;
+                self.decode_in = Some(DECODE_QUIET_PUMPS);
+            }
+            _ => {}
+        }
+        self.send_seek();
+        if self.seek_to.is_none() {
+            self.take_block(sink);
+        }
+        self.count_down_to_decode();
+    }
+
+    /// Vrai si `pump` a quelque chose à faire sans attendre le décodeur ni la sortie.
+    pub fn busy(&self, sink: &Sink) -> bool {
+        self.transfer.is_some()
+            || self.decode_in.is_some()
+            || self.seek_to.is_some()
+            || (self.waiting.is_some() && sink.free_frames() != 0)
+    }
+
+    pub fn finished(&self) -> bool {
+        self.finished && self.waiting.is_none() && self.seek_to.is_none() && !self.seeking
+    }
+
+    /// Débit en kbit/s.
+    pub fn bitrate(&self) -> u32 {
+        self.bitrate / BITS_PER_KBIT
+    }
+
+    pub fn hertz(&self) -> u32 {
+        self.hertz
+    }
+
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    pub fn duration_ms(&self) -> u32 {
+        self.duration_ms
+    }
+
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// Arrête le décodeur.
+    pub fn stop(&self) {
+        core1::hold();
+    }
+}

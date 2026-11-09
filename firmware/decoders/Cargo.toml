@@ -1,0 +1,13 @@
+[package]
+name = "echo-decoders"
+version = "0.1.0"
+edition = "2021"
+description = "Décodeurs audio sans dépendance au matériel"
+
+[features]
+std = []
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false

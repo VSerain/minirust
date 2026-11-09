@@ -1,0 +1,115 @@
+//! Sortie audio I2S1, vers les DAC.
+//!
+//! Format : un mot de 32 bits par voie, le son occupant les bits de poids fort.
+//! Un échantillon 16 bits s'écrit donc `(valeur as u32) << 16`, gauche puis droite.
+//!
+//! La fréquence d'échantillonnage vient d'une PLL audio dédiée :
+//! `fs = PLL / 5 / 4 / 64`. Par exemple 56 448 kHz donnent 44,1 kHz.
+use crate::{dma, interrupts, reg};
+
+const BASE: u32 = 0x4003_0000;
+const TXCR: u32 = BASE;
+const RXCR: u32 = BASE + 0x04;
+const CKR: u32 = BASE + 0x08;
+const DMACR: u32 = BASE + 0x10;
+const FIFO_LEVELS: u32 = BASE + 0x14;
+const FIFO_LEVELS_VALUE: u32 = 0x01F0_0100;
+const XFER: u32 = BASE + 0x1C;
+const CLR: u32 = BASE + 0x20;
+const TXDR: u32 = BASE + 0x24;
+const FORMAT_32_BIT: u32 = 0x401F;
+const CKR_256FS: u32 = 0x0003_3F3F;
+const CKR_128FS: u32 = 0x0001_3F3F;
+const DMA_TX: u32 = 0x110;
+const CLEAR_TX: u32 = 1;
+const START_TX: u32 = 1;
+
+const ACODEC_PLL: u32 = 0x4009_0200;
+const PLL_STOPPED: u32 = 0x10;
+const PLL_RUNNING: u32 = 0x14;
+const PLL_LOAD: u32 = 4;
+const CRU_I2S: u32 = 0x4018_0020;
+const CRU_DIVIDER_5: u32 = 0x007F_0004;
+
+const DMA_CHANNEL: u32 = 0;
+
+/// Programme la PLL audio, avec les valeurs des tables du firmware d'origine.
+fn set_pll(a: u32, b: u32, c: u32, d: u32) {
+    reg::write(ACODEC_PLL, PLL_STOPPED);
+    reg::write(ACODEC_PLL + 0x14, PLL_LOAD);
+    reg::write(ACODEC_PLL + 0x04, a);
+    reg::write(ACODEC_PLL + 0x08, b);
+    reg::write(ACODEC_PLL + 0x0C, c);
+    reg::modify(ACODEC_PLL + 0x10, |v| (v & !0xF0) | d << 4);
+    reg::write(ACODEC_PLL + 0x14, PLL_LOAD);
+    reg::write(ACODEC_PLL + 0x14, 0);
+    reg::write(ACODEC_PLL, PLL_RUNNING);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rate {
+    Hz44100,
+    Hz48000,
+    Hz88200,
+    Hz96000,
+    Hz176400,
+    Hz192000,
+}
+
+impl Rate {
+    /// Numéro de la fréquence pour les DAC.
+    pub fn dac_code(self) -> u8 {
+        match self {
+            Rate::Hz44100 => 1,
+            Rate::Hz48000 => 2,
+            Rate::Hz88200 => 3,
+            Rate::Hz96000 => 4,
+            Rate::Hz176400 => 5,
+            Rate::Hz192000 => 6,
+        }
+    }
+}
+
+/// Prépare la sortie pour la fréquence `rate`.
+pub fn start(rate: Rate) {
+    reg::write(XFER, 0);
+    reg::write(CLR, CLEAR_TX);
+    while reg::read(CLR) & CLEAR_TX != 0 {}
+    reg::write(TXCR, FORMAT_32_BIT);
+    reg::write(RXCR, FORMAT_32_BIT);
+    match rate {
+        Rate::Hz44100 | Rate::Hz88200 => set_pll(6, 0x24, 0x19, 3),
+        Rate::Hz48000 => set_pll(0, 0x30, 0x19, 0xA),
+        Rate::Hz96000 | Rate::Hz192000 => set_pll(0, 0x30, 0x19, 9),
+        Rate::Hz176400 => set_pll(4, 0x49, 0x19, 3),
+    }
+    reg::write(CRU_I2S, CRU_DIVIDER_5);
+    let doubled = matches!(rate, Rate::Hz88200 | Rate::Hz176400 | Rate::Hz192000);
+    reg::write(CKR, if doubled { CKR_128FS } else { CKR_256FS });
+    reg::write(FIFO_LEVELS, FIFO_LEVELS_VALUE);
+    reg::write(DMACR, DMA_TX);
+    reg::write(XFER, START_TX);
+}
+
+/// Lance la lecture d'un tampon (deux mots par trame stéréo). Revient tout de suite, le DMA travaille seul.
+pub fn play(samples: &[u32]) {
+    dma::to_peripheral(DMA_CHANNEL, samples.as_ptr(), TXDR, samples.len() as u32);
+}
+
+static mut ON_FINISHED: Option<fn()> = None;
+
+/// Appelle `action` sous interruption à la fin de chaque `play`. C'est là qu'il faut lancer
+/// le bloc suivant : il part sans attendre que le reste du firmware s'en occupe.
+pub fn on_finished(action: fn()) {
+    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ON_FINISHED), Some(action)) };
+    dma::notify(DMA_CHANNEL);
+    interrupts::enable(interrupts::IRQ_DMA);
+}
+
+/// Interruption du DMA.
+pub(crate) unsafe extern "C" fn on_dma() {
+    dma::acknowledge(DMA_CHANNEL);
+    if let Some(action) = core::ptr::read_volatile(core::ptr::addr_of!(ON_FINISHED)) {
+        action();
+    }
+}

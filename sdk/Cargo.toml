@@ -1,0 +1,8 @@
+[package]
+name = "echo-sdk"
+version = "0.1.0"
+edition = "2021"
+description = "SDK matériel du Snowsky Echo Mini (Rockchip RKnano, double Cortex-M3)"
+
+[lib]
+path = "src/lib.rs"

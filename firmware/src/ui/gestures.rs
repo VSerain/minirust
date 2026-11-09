@@ -1,0 +1,112 @@
+//! Transforme l'état des boutons en gestes : clic, double clic, appui long.
+//!
+//! Durées relevées sur le firmware d'origine. Plus et moins attendent un éventuel second
+//! appui avant de valoir un clic ; les autres touches répondent au relâchement.
+use echo_sdk::clock;
+use echo_sdk::keys::{self, Key};
+
+/// À partir de cette durée, un appui est long.
+const LONG_MS: u32 = 500;
+/// Temps accordé pour le second appui d'un double clic.
+const DOUBLE_MS: u32 = 400;
+/// Pendant un appui long, un `Repeat` à cette cadence.
+const REPEAT_MS: u32 = 100;
+/// Les boutons ne sont lus qu'à cette cadence : la lecture de l'ADC prend du temps, et la
+/// boucle des écrans doit tourner vite pour servir le décodeur.
+const SCAN_MS: u32 = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    /// La touche vient de descendre.
+    Down(Key),
+    Click(Key),
+    /// Plus ou moins relâché avant l'appui long. Il vient tout de suite, et le `Click` ou
+    /// le `DoubleClick` suivra, une fois le second appui attendu.
+    Tap(Key),
+    DoubleClick(Key),
+    /// L'appui dure : c'est un appui long.
+    Long(Key),
+    Repeat(Key),
+    /// Fin d'un appui long.
+    LongEnd(Key),
+}
+
+fn waits_for_double(key: Key) -> bool {
+    matches!(key, Key::Plus | Key::Minus)
+}
+
+#[derive(Default)]
+pub struct Gestures {
+    held: Option<Key>,
+    last_scan: u32,
+    since: u32,
+    long: bool,
+    last_repeat: u32,
+    /// Clic en attente d'un éventuel second appui, et l'heure de son relâchement.
+    pending: Option<(Key, u32)>,
+}
+
+impl Gestures {
+    pub fn new() -> Gestures {
+        Gestures::default()
+    }
+
+    /// Ignore la touche déjà enfoncée, par exemple celle qui a allumé le lecteur.
+    pub fn absorb(&mut self) {
+        self.held = keys::pressed();
+        self.long = true;
+        self.last_repeat = u32::MAX;
+    }
+
+    fn released(&mut self, key: Key, now: u32) -> Option<Gesture> {
+        if self.long {
+            return Some(Gesture::LongEnd(key));
+        }
+        if !waits_for_double(key) {
+            return Some(Gesture::Click(key));
+        }
+        if matches!(self.pending, Some((pending, _)) if pending == key) {
+            self.pending = None;
+            return Some(Gesture::DoubleClick(key));
+        }
+        self.pending = Some((key, now));
+        Some(Gesture::Tap(key))
+    }
+
+    pub fn poll(&mut self) -> Option<Gesture> {
+        let now = clock::now_ms();
+        if now.wrapping_sub(self.last_scan) < SCAN_MS {
+            return None;
+        }
+        self.last_scan = now;
+        let key = keys::pressed();
+        if key != self.held {
+            let gesture = self.held.and_then(|previous| self.released(previous, now));
+            self.held = key;
+            self.since = now;
+            self.long = false;
+            return gesture.or(key.map(Gesture::Down));
+        }
+        if let Some(held) = self.held {
+            let duration = now.wrapping_sub(self.since);
+            if !self.long && duration >= LONG_MS {
+                self.long = true;
+                self.pending = None;
+                self.last_repeat = now;
+                return Some(Gesture::Long(held));
+            }
+            if self.long && self.last_repeat != u32::MAX && now.wrapping_sub(self.last_repeat) >= REPEAT_MS {
+                self.last_repeat = now;
+                return Some(Gesture::Repeat(held));
+            }
+            return None;
+        }
+        if let Some((key, at)) = self.pending {
+            if now.wrapping_sub(at) >= DOUBLE_MS {
+                self.pending = None;
+                return Some(Gesture::Click(key));
+            }
+        }
+        None
+    }
+}

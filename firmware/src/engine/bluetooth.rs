@@ -1,0 +1,234 @@
+//! Dialogue avec le module Bluetooth : recherche, connexion, état.
+//!
+//! Tout passe par des trames ASCII commençant par `C`, voir `docs/HARDWARE_API.md`. `poll`
+//! s'appelle en boucle, sans jamais attendre.
+use crate::resources::texts::Label;
+use core::sync::atomic::{AtomicBool, Ordering};
+use echo_sdk::{bluetooth, clock};
+
+pub const MAX_DEVICES: usize = 8;
+const ADDRESS_BYTES: usize = 6;
+const BUFFER_BYTES: usize = 96;
+const STATUS_EVERY_MS: u32 = 1000;
+const SCAN: &[u8] = b"CS00\0";
+const STATUS: &[u8] = b"CQ00\0";
+const DISCONNECT: &[u8] = b"CT00\0";
+const CONNECT_HEAD: &[u8] = b"CL06";
+const RECONNECT_HEAD: &[u8] = b"CH06";
+
+/// Vrai quand le module est allumé : la barre du haut montre alors son icône.
+static POWERED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_on() -> bool {
+    POWERED.load(Ordering::Relaxed)
+}
+
+#[derive(Clone, Copy)]
+pub struct Device {
+    pub address: [u8; ADDRESS_BYTES],
+    pub name: Label,
+}
+
+const NO_DEVICE: Device = Device { address: [0; ADDRESS_BYTES], name: Label::EMPTY };
+
+/// Bouton pressé sur le casque.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Headset {
+    Previous,
+    Next,
+    PlayPause,
+}
+
+/// Issue de la dernière tentative de connexion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    None,
+    Pending,
+    Done,
+    Failed,
+}
+
+pub struct Bluetooth {
+    ready: bool,
+    wants_scan: bool,
+    scanning: bool,
+    devices: [Device; MAX_DEVICES],
+    count: usize,
+    connection: Connection,
+    connected: Option<Device>,
+    /// Dernier appareil connecté, gardé pour « appareils appairés ».
+    paired: Option<Device>,
+    wants_reconnect: bool,
+    /// Dernier bouton du casque, pas encore traité.
+    headset: Option<Headset>,
+    buffer: [u8; BUFFER_BYTES],
+    length: usize,
+    next_status: u32,
+}
+
+fn digits(bytes: &[u8]) -> Option<usize> {
+    let (a, b) = (bytes[0], bytes[1]);
+    (a.is_ascii_digit() && b.is_ascii_digit()).then(|| (a - b'0') as usize * 10 + (b - b'0') as usize)
+}
+
+/// Une adresse suivie d'un nom.
+fn parse_device(payload: &[u8]) -> Option<Device> {
+    let address = payload.get(..ADDRESS_BYTES)?.try_into().ok()?;
+    let mut name = Label::EMPTY;
+    match core::str::from_utf8(&payload[ADDRESS_BYTES..]) {
+        Ok(text) => text.encode_utf16().for_each(|unit| name.push(unit)),
+        Err(_) => payload[ADDRESS_BYTES..].iter().for_each(|byte| name.push(*byte as u16)),
+    }
+    Some(Device { address, name })
+}
+
+impl Bluetooth {
+    pub fn new() -> Bluetooth {
+        Bluetooth {
+            ready: false,
+            wants_scan: false,
+            scanning: false,
+            devices: [NO_DEVICE; MAX_DEVICES],
+            count: 0,
+            connection: Connection::None,
+            connected: None,
+            paired: None,
+            wants_reconnect: false,
+            headset: None,
+            buffer: [0; BUFFER_BYTES],
+            length: 0,
+            next_status: 0,
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        is_on()
+    }
+
+    pub fn power(&mut self, on: bool) {
+        if on == is_on() {
+            return;
+        }
+        POWERED.store(on, Ordering::Relaxed);
+        bluetooth::power(on);
+        (self.ready, self.wants_scan, self.scanning, self.length) = (false, false, false, 0);
+        self.connected = None;
+        self.connection = Connection::None;
+    }
+
+    /// Lance une recherche, dès que le module est prêt.
+    pub fn scan(&mut self) {
+        self.count = 0;
+        self.scanning = true;
+        self.wants_scan = true;
+    }
+
+    pub fn devices(&self) -> &[Device] {
+        &self.devices[..self.count]
+    }
+
+    pub fn connected(&self) -> Option<&Device> {
+        self.connected.as_ref()
+    }
+
+    pub fn paired(&self) -> Option<&Device> {
+        self.paired.as_ref()
+    }
+
+    pub fn connection(&self) -> Connection {
+        self.connection
+    }
+
+    pub fn connect(&mut self, device: Device) {
+        self.connection = Connection::Pending;
+        self.paired = Some(device);
+        bluetooth::send(CONNECT_HEAD);
+        bluetooth::send(&device.address);
+    }
+
+    pub fn disconnect(&mut self) {
+        bluetooth::send(DISCONNECT);
+    }
+
+    /// Rappelle un appareil déjà connecté, dès que le module est prêt.
+    pub fn reconnect(&mut self, device: Device) {
+        self.paired = Some(device);
+        self.wants_reconnect = true;
+    }
+
+    /// Prend le dernier bouton pressé sur le casque.
+    pub fn take_headset(&mut self) -> Option<Headset> {
+        self.headset.take()
+    }
+
+    /// Longueur de la trame en tête du tampon, si elle est complète.
+    fn frame_length(&self) -> Option<usize> {
+        let frame = &self.buffer[..self.length];
+        match *frame.get(1)? {
+            b'V' | b'Q' if frame.get(2).copied()? != b'O' => Some(3),
+            b'Q' => Some(5 + digits(frame.get(3..5)?)?),
+            b'S' if frame.get(2).copied()? == b'E' => Some(4),
+            b'S' => Some(4 + digits(frame.get(2..4)?)?),
+            _ => Some(4),
+        }
+    }
+
+    fn handle(&mut self, length: usize) {
+        let frame = self.buffer;
+        let frame = &frame[..length];
+        match (frame[1], frame[2]) {
+            (b'V', _) => self.ready = true,
+            (b'S', b'E') => self.scanning = false,
+            (b'S', _) => {
+                if let (Some(device), true) = (parse_device(&frame[4..]), self.count < MAX_DEVICES) {
+                    self.devices[self.count] = device;
+                    self.count += 1;
+                }
+            }
+            (b'Q', b'I') => self.connected = None,
+            (b'Q', _) => self.connected = parse_device(&frame[5..]),
+            (b'L' | b'H', b'O') => self.connection = Connection::Done,
+            (b'L' | b'H', _) => self.connection = Connection::Failed,
+            (b'T', _) => self.connected = None,
+            (b'A', _) => self.headset = Some(Headset::Previous),
+            (b'B', _) => self.headset = Some(Headset::Next),
+            (b'C', _) => self.headset = Some(Headset::PlayPause),
+            _ => {}
+        }
+    }
+
+    /// Lit ce que le module a envoyé, et demande régulièrement son état.
+    pub fn poll(&mut self) {
+        if !is_on() {
+            return;
+        }
+        while let Some(byte) = bluetooth::receive() {
+            if self.length == 0 && byte != b'C' {
+                continue;
+            }
+            self.buffer[self.length] = byte;
+            self.length += 1;
+            if let Some(length) = self.frame_length().filter(|length| *length <= self.length) {
+                self.handle(length);
+                self.length = 0;
+            } else if self.length == BUFFER_BYTES {
+                self.length = 0;
+            }
+        }
+        if let (true, true, Some(device)) = (self.ready, self.wants_reconnect, self.paired) {
+            self.wants_reconnect = false;
+            self.connection = Connection::Pending;
+            bluetooth::send(RECONNECT_HEAD);
+            bluetooth::send(&device.address);
+        }
+        if self.ready && self.wants_scan {
+            self.wants_scan = false;
+            bluetooth::send(SCAN);
+        }
+        let now = clock::now_ms();
+        if self.ready && now.wrapping_sub(self.next_status) as i32 >= 0 {
+            self.next_status = now + STATUS_EVERY_MS;
+            bluetooth::send(STATUS);
+        }
+    }
+}

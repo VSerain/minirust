@@ -1,0 +1,128 @@
+//! Écran 320×170, contrôleur ST7789, relié par le bus VOP.
+//!
+//! Point clé : l'écran garde sa propre image en mémoire. Il n'y a pas de
+//! framebuffer à rafraîchir : on ouvre une fenêtre (`window`), on envoie ses
+//! pixels un par un, et le reste de l'écran ne bouge pas.
+//!
+//! Le bus a deux modes : octets pour les commandes, pixels 16 bits pour l'image.
+//! Couleurs en RGB565 : 5 bits rouge, 6 vert, 5 bleu (voir `rgb`).
+use crate::{clock, reg};
+use core::sync::atomic::{AtomicU8, Ordering};
+
+const BASE: u32 = 0x6007_0000;
+const CON: u32 = BASE;
+const TIMING: u32 = BASE + 0x08;
+const COMMAND: u32 = BASE + 0x28;
+const DATA: u32 = BASE + 0x2C;
+const TIMING_VALUE: u32 = 0x1041;
+const CON_BYTES: u32 = 0x800;
+const CON_PIXELS: u32 = 0x002;
+/// La zone visible commence à cette ligne de la mémoire de l'écran.
+const FIRST_ROW: u16 = 35;
+
+pub const WIDTH: u16 = 320;
+pub const HEIGHT: u16 = 170;
+
+const COLUMN_ADDRESS: u8 = 0x2A;
+const ROW_ADDRESS: u8 = 0x2B;
+const MEMORY_WRITE: u8 = 0x2C;
+const DISPLAY_OFF: u8 = 0x28;
+const DISPLAY_ON: u8 = 0x29;
+
+/// Séquence d'initialisation : commande puis paramètres, comme le firmware d'origine.
+const INIT: &[(u8, &[u8])] = &[
+    (0x36, &[0x60]),
+    (0x3A, &[0x05]),
+    (0xA4, &[0x44, 0x44]),
+    (0xB2, &[0x0C, 0x0C, 0x00, 0x33, 0x33]),
+    (0xB7, &[0x35]),
+    (0xBB, &[0x1A]),
+    (0xC0, &[0x2C]),
+    (0xC2, &[0x01]),
+    (0xC3, &[0x0B]),
+    (0xC4, &[0x20]),
+    (0xC6, &[0x0F]),
+    (0xD0, &[0xA4, 0xA1]),
+    (0xD6, &[0xA1]),
+    (0xE0, &[0xF0, 0x06, 0x0B, 0x07, 0x07, 0x24, 0x2E, 0x32, 0x46, 0x37, 0x13, 0x13, 0x2D, 0x33]),
+    (0xE1, &[0xF0, 0x02, 0x06, 0x09, 0x08, 0x05, 0x29, 0x44, 0x42, 0x38, 0x14, 0x14, 0x2A, 0x30]),
+    (0x21, &[]),
+];
+
+fn command(c: u8, params: &[u8]) {
+    reg::write(CON, CON_BYTES);
+    reg::write(COMMAND, c as u32);
+    for p in params {
+        reg::write(DATA, *p as u32);
+    }
+}
+
+/// Réveille l'écran et le configure.
+pub fn init() {
+    reg::write(TIMING, TIMING_VALUE);
+    command(0x11, &[]);
+    clock::delay_ms(120);
+    for (c, params) in INIT {
+        command(*c, params);
+    }
+    command(0x29, &[]);
+}
+
+/// Éteint ou rallume la dalle. Son image reste en mémoire.
+pub fn set_on(on: bool) {
+    command(if on { DISPLAY_ON } else { DISPLAY_OFF }, &[]);
+}
+
+/// Ouvre une zone de dessin ; les pixels suivants la remplissent ligne par ligne.
+pub fn window(x: u16, y: u16, width: u16, height: u16) {
+    let (x1, y0) = (x + width - 1, y + FIRST_ROW);
+    let y1 = y0 + height - 1;
+    command(COLUMN_ADDRESS, &[(x >> 8) as u8, x as u8, (x1 >> 8) as u8, x1 as u8]);
+    command(ROW_ADDRESS, &[(y0 >> 8) as u8, y0 as u8, (y1 >> 8) as u8, y1 as u8]);
+    command(MEMORY_WRITE, &[]);
+    reg::write(CON, CON_PIXELS);
+}
+
+/// Mode assombri : chaque composante des pixels envoyés est décalée de ce nombre de bits.
+static DIM: AtomicU8 = AtomicU8::new(0);
+
+/// Assombrit tout ce qui sera dessiné : `shift` = 1 divise la lumière par 2, 3 par 8,
+/// 0 rend l'affichage normal. L'écran ne se relit pas : pour assombrir ce qui est affiché,
+/// on le redessine dans ce mode. Le firmware d'origine s'en sert sous ses fenêtres, par 2
+/// sous une question, par 8 sous un simple message.
+pub fn set_dim(shift: u8) {
+    DIM.store(shift, Ordering::Relaxed);
+}
+
+/// Divise chaque composante RGB565 par 2 puissance `shift`, comme le firmware d'origine.
+const fn dimmed(color: u16, shift: u8) -> u16 {
+    let red = (color >> 11) >> shift;
+    let green = ((color >> 5) & 0x3F) >> shift;
+    let blue = (color & 0x1F) >> shift;
+    (red << 11) | (green << 5) | blue
+}
+
+/// Envoie un pixel RGB565 dans la zone ouverte.
+#[inline(always)]
+pub fn pixel(color: u16) {
+    let shift = DIM.load(Ordering::Relaxed);
+    let color = if shift != 0 { dimmed(color, shift) } else { color };
+    reg::write(DATA, color as u32);
+}
+
+pub fn fill(x: u16, y: u16, width: u16, height: u16, color: u16) {
+    window(x, y, width, height);
+    for _ in 0..width as u32 * height as u32 {
+        pixel(color);
+    }
+}
+
+/// Remplit tout l'écran.
+pub fn clear(color: u16) {
+    fill(0, 0, WIDTH, HEIGHT, color);
+}
+
+/// Convertit une couleur rouge/vert/bleu sur 8 bits en RGB565.
+pub const fn rgb(r: u8, g: u8, b: u8) -> u16 {
+    ((r as u16 & 0xF8) << 8) | ((g as u16 & 0xFC) << 3) | (b as u16 >> 3)
+}
