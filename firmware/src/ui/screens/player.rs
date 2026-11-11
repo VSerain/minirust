@@ -308,6 +308,9 @@ pub fn run(ctx: &mut Context) -> Exit {
     let mut serial = ctx.player.serial();
     let mut view = View::new(ctx);
     draw_screen(ctx, &mut view);
+    // Écran éteint, rien ne se dessine : ni temps, ni paroles, ni changement de morceau. Au
+    // rallumage, tout est redessiné d'un coup.
+    let mut was_on = ctx.screen_on();
     loop {
         if ctx.saver_due() {
             clock_screen::run(ctx);
@@ -325,6 +328,14 @@ pub fn run(ctx: &mut Context) -> Exit {
             return Exit::Home;
         }
         let gesture = ctx.gesture();
+        let on = ctx.screen_on();
+        if on && !was_on {
+            let seeking = view.seeking;
+            view = View::new(ctx);
+            view.seeking = seeking;
+            draw_screen(ctx, &mut view);
+        }
+        was_on = on;
         // Morceau suivant ou précédent illisible : message sur l'écran de lecture assombri,
         // avant de montrer celui qui a pu démarrer.
         ctx.report_unreadable(|ctx| draw_screen(ctx, &mut view));
@@ -336,12 +347,16 @@ pub fn run(ctx: &mut Context) -> Exit {
             let seeking = view.seeking;
             view = View::new(ctx);
             view.seeking = seeking;
-            draw_screen(ctx, &mut view);
+            if on {
+                draw_screen(ctx, &mut view);
+            }
         }
         match gesture {
             Some(Gesture::Click(Key::Play)) => {
                 ctx.player.toggle_pause();
-                draw_state(ctx, view.layout.background);
+                if on {
+                    draw_state(ctx, view.layout.background);
+                }
             }
             Some(Gesture::Click(key @ (Key::Plus | Key::Minus))) => press(ctx, &mut view, key_mode(ctx)[ON_CLICK], key == Key::Plus),
             Some(Gesture::DoubleClick(key @ (Key::Plus | Key::Minus))) => press(ctx, &mut view, key_mode(ctx)[ON_DOUBLE], key == Key::Plus),
@@ -364,7 +379,7 @@ pub fn run(ctx: &mut Context) -> Exit {
             Some(Gesture::Long(Key::Back)) => return Exit::Home,
             _ => {}
         }
-        if ctx.screen_on() {
+        if on {
             if view.layout.cover {
                 if let (false, Some((width, height))) = (view.cover_drawn, ctx.player.cover_size()) {
                     cover_art::draw(&mut ctx.pack, width, height);
@@ -377,9 +392,13 @@ pub fn run(ctx: &mut Context) -> Exit {
         }
         if ctx.player.is_paused() != view.paused {
             view.paused = ctx.player.is_paused();
-            draw_state(ctx, view.layout.background);
+            if on {
+                draw_state(ctx, view.layout.background);
+            }
         }
-        show_lyric(ctx, &mut view);
-        draw_position(ctx, &mut view);
+        if on {
+            show_lyric(ctx, &mut view);
+            draw_position(ctx, &mut view);
+        }
     }
 }

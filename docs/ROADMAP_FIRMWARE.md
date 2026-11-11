@@ -81,6 +81,24 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 | Émulateur : interpréteur à 25-40 ns par instruction ; un cache d'instructions décodées donnerait plus de marge | facultatif, plus de coupures sous Firefox |
 | Décodeurs réécrits en Rust | FLAC écrit, identique à ffmpeg, pas encore branché |
 
+## Performance comparée à l'origine
+
+Mesurée par `tools/perfdiff.py` (temps émulé égal, mêmes actions). Travail des deux cœurs, en
+millions de cycles par seconde :
+
+| Action | Origine | Ce firmware |
+|---|---|---|
+| Démarrage | 120 | 1,5 |
+| Accueil, écran allumé | 96 (jamais endormie) | ~0 |
+| Lecture MP3, écran allumé | 242, à 232 MHz | 21, à 96 MHz |
+| Lecture MP3, écran éteint | 13,3, à 232 MHz | 13,8, à 96 MHz |
+| Menus | 232 | 1,7 |
+
+Écran éteint, l'essentiel est le décodeur d'origine sur le cœur 1, identique des deux côtés.
+Corrigé pour en arriver là : l'écran de lecture ne dessine plus écran éteint, et l'attente
+avant chaque `DECODE` se compte en temps (le cœur 0 dort) au lieu de passages de boucle.
+Reste à mesurer : un égaliseur actif (5 filtres par voie, en logiciel sur le cœur 0).
+
 ## Avant tout essai sur un vrai lecteur
 
 Rien de ceci n'a tourné sur du vrai matériel : l'émulateur n'exige aucune de ces séquences.

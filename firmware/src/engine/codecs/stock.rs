@@ -16,7 +16,7 @@ use crate::engine::playback::sink::Sink;
 use crate::engine::storage::fat::Volume;
 use crate::engine::storage::file::File;
 use echo_sdk::mmc::SECTOR;
-use echo_sdk::{core1, mailbox};
+use echo_sdk::{clock, core1, mailbox};
 
 const CHANNEL_CONTROL: u32 = 0;
 const CHANNEL_DECODE: u32 = 1;
@@ -73,10 +73,12 @@ const ORIGIN_CURRENT: u32 = 1;
 
 /// Secteurs lus à chaque passage, pour garder la main sur les touches et l'audio.
 const SECTORS_PER_PUMP: usize = 8;
-/// Passages sans demande à attendre avant `DECODE`. Le canal fichier n'a qu'un
-/// emplacement, et le décodeur n'attend pas qu'il soit libre : `DECODE` envoyé pendant
-/// une lecture anticipée lui ferait enchaîner des demandes qui s'écrasent.
-const DECODE_QUIET_PUMPS: u32 = 200;
+/// Silence à attendre sur le canal fichier avant `DECODE`, en millisecondes. Le canal n'a
+/// qu'un emplacement, et le décodeur n'attend pas qu'il soit libre : `DECODE` envoyé pendant
+/// une lecture anticipée lui ferait enchaîner des demandes qui s'écrasent. Compté en temps
+/// et non en passages de boucle : le cœur 0 dort pendant l'attente (chaque message du
+/// décodeur le réveille), au lieu de tourner à vide environ 1 ms par bloc.
+const DECODE_QUIET_MS: u32 = 2;
 const FRAMES_PER_PUMP: usize = 128;
 const START_TRIES: u32 = 40_000_000;
 /// Passages sans demande à attendre avant `OPEN`. Entre `FILE_INFO_DONE` et `OPEN`, le
@@ -84,6 +86,11 @@ const START_TRIES: u32 = 40_000_000;
 const QUIET_PUMPS: u32 = 2000;
 
 static mut INFO: [u32; INFO_WORDS] = [0; INFO_WORDS];
+
+/// Fin de la période de silence avant `DECODE`, comptée d'ici.
+fn quiet_until() -> u32 {
+    clock::now_ms().wrapping_add(DECODE_QUIET_MS)
+}
 
 struct Transfer {
     request: u32,
@@ -101,8 +108,9 @@ pub struct StockCodec {
     quiet: Option<u32>,
     /// Vrai entre la fiche et `OPEN` : les lectures ne rendent rien.
     closed: bool,
-    /// Compte à rebours avant `DECODE`, quand le décodeur attend du travail.
-    decode_in: Option<u32>,
+    /// Moment (`clock::now_ms`) à partir duquel envoyer `DECODE`, quand le décodeur attend
+    /// du travail ; repoussé tant qu'il lit le fichier.
+    decode_at: Option<u32>,
     /// Vrai entre `DECODE` et sa réponse : le décodeur ne doit pas être dérangé.
     decoding: bool,
     /// Saut demandé, envoyé dès que le décodeur est libre.
@@ -164,7 +172,7 @@ impl StockCodec {
             transfer: None,
             quiet: None,
             closed: false,
-            decode_in: Some(DECODE_QUIET_PUMPS),
+            decode_at: Some(quiet_until()),
             decoding: false,
             seek_to: None,
             seeking: false,
@@ -306,23 +314,20 @@ impl StockCodec {
         if mp4 && word(result + RESULT_POSITION_MS) >= self.duration_ms {
             self.finished = true;
         } else {
-            self.decode_in = Some(DECODE_QUIET_PUMPS);
+            self.decode_at = Some(quiet_until());
         }
     }
 
     fn count_down_to_decode(&mut self) {
+        let Some(at) = self.decode_at else { return };
         if self.transfer.is_some() {
-            self.decode_in = self.decode_in.map(|_| DECODE_QUIET_PUMPS);
+            self.decode_at = Some(quiet_until());
             return;
         }
-        match self.decode_in {
-            Some(0) => {
-                self.decode_in = None;
-                self.decoding = true;
-                mailbox::send(CHANNEL_DECODE, DECODE, 0);
-            }
-            Some(left) => self.decode_in = Some(left - 1),
-            None => {}
+        if clock::now_ms().wrapping_sub(at) as i32 >= 0 {
+            self.decode_at = None;
+            self.decoding = true;
+            mailbox::send(CHANNEL_DECODE, DECODE, 0);
         }
     }
 
@@ -340,7 +345,7 @@ impl StockCodec {
         let Some(position) = self.seek_to.take() else { return };
         self.waiting = None;
         self.taken = 0;
-        self.decode_in = None;
+        self.decode_at = None;
         self.seeking = true;
         mailbox::send(CHANNEL_DECODE, SEEK_TO, position);
     }
@@ -363,7 +368,7 @@ impl StockCodec {
             }
             Some((SEEK_TO_DONE, _)) => {
                 self.seeking = false;
-                self.decode_in = Some(DECODE_QUIET_PUMPS);
+                self.decode_at = Some(quiet_until());
             }
             _ => {}
         }
@@ -376,8 +381,9 @@ impl StockCodec {
 
     /// Vrai si `pump` a quelque chose à faire sans attendre le décodeur ni la sortie.
     pub fn busy(&self, sink: &Sink) -> bool {
+        // L'attente avant `DECODE` n'occupe pas : le cœur 0 peut dormir jusqu'au prochain
+        // message ou tic d'horloge.
         self.transfer.is_some()
-            || self.decode_in.is_some()
             || self.seek_to.is_some()
             || (self.waiting.is_some() && sink.free_frames() != 0)
     }
