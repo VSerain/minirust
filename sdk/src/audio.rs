@@ -35,6 +35,25 @@ const CRU_DIVIDER_5: u32 = 0x007F_0004;
 
 const DMA_CHANNEL: u32 = 0;
 
+/// Écritures de l'origine au lancement d'un morceau, avant la PLL audio (28,31 s dans le
+/// parcours de lecture) : horloges de l'I2S et de son DMA, source de l'horloge I2S, reset
+/// de l'I2S. L'émulateur ignore horloges et resets : sans elles, le son n'y manquait pas.
+const POWER_UP: &[(u32, u32)] = &[
+    (0x4018_0080, 0x4000_0000),
+    (0x4018_00A4, 0x0040_0000),
+    (0x4018_0010, 0x0020_0020),
+    (CRU_I2S, 0x8000_8000),
+    (CRU_I2S, CRU_DIVIDER_5),
+    (CRU_I2S, 0x0300_0000),
+    (CRU_I2S, 0x1000_0000),
+    (0x4018_0084, 0x0001_0000),
+    (0x4018_0084, 0x0004_0000),
+    (0x4018_0084, 0x0008_0000),
+    (0x4018_00A0, 0x0004_0000),
+    (0x4018_00C0, 0x0010_0010),
+    (0x4018_00C0, 0x0010_0000),
+];
+
 /// Programme la PLL audio, avec les valeurs des tables du firmware d'origine.
 fn set_pll(a: u32, b: u32, c: u32, d: u32) {
     reg::write(ACODEC_PLL, PLL_STOPPED);
@@ -74,6 +93,9 @@ impl Rate {
 
 /// Prépare la sortie pour la fréquence `rate`.
 pub fn start(rate: Rate) {
+    for (address, value) in POWER_UP {
+        reg::write(*address, *value);
+    }
     reg::write(XFER, 0);
     reg::write(CLR, CLEAR_TX);
     // Borné : une I2S qui ne répond pas donnera du silence, pas un lecteur figé.

@@ -255,6 +255,44 @@ Contrôleur Synopsys standard. Points propres à ce firmware :
 `+0x00/+0x04/+0x08` configuration PLL. Le bit 10 de `+0x04` indique le verrouillage.
 Tick système 96 MHz après init.
 
+`+0x80` à `+0x9C` : portes d'horloge ; `+0xC0` à `+0xCC` : resets. Écriture à masque
+(16 bits du haut : bits visés ; 16 bits du bas : valeur), un bit à 1 coupe l'horloge ou tient
+le bloc en reset. Le démarrage de l'origine (et `board.rs`) coupe presque tout ; chaque pilote
+rouvre ensuite ce qu'il utilise. **L'émulateur ignore horloges et resets** : un oubli ne s'y
+voit pas, d'où les contrôles plus bas. Bits relevés, rôle déduit du moment où l'origine les ouvre :
+
+| Bit | Ouvert par l'origine | Pilote du SDK |
+|---|---|---|
+| `0x80` b10, diviseur `0x2C = 0x17` | à 6 ms, avant les touches : SARADC [T] | `board.rs` |
+| `0xC0` b13 (reset) | à 0,82 s, avant l'écran ; rôle inconnu | `board.rs` |
+| `0xA4` b0, `0xC4` b7 (reset) | à 1,53 s, avec le rétroéclairage : PWM [T] | `backlight.rs` |
+| `0xA0` b3, `0xC4` b10 | I2C0, ouvert et refermé à chaque échange | `i2c.rs` |
+| `0xA0` b4, `0xC4` b11 | I2C1 (horloge temps réel) | `i2c.rs` |
+| `0xA0` b15, `0xC4` b15 | à 3,83 s, juste avant d'activer le chien de garde | jamais |
+| `0x80` b14, `0x84` b0/2/3, `0xA0` b2, `0xA4` b6, `0xC0` b4 | au lancement d'un morceau : I2S et son DMA [T] | `audio.rs` |
+| `0x8C` b0–8, `0x90` b0–3/8–10/12, `0x80` b2, `0x9C`, `0xA4` b2, `0xC0` b14/15, `0xC4` b14, `0xC8` b0–2, `0xCC` b6 | avant de copier le programme du cœur 1 : sa RAM, le cœur, ses accélérateurs [T] | `core1.rs` |
+| `0xCC` b2 | reset du cœur 1 | `core1.rs` |
+
+### GRF : fonction des broches  [T]
+
+Écriture à masque, 2 bits par broche (0 = GPIO, 1 = fonction principale). Déduit des accès
+de l'origine : `+0x00` GPIO0.0–7, `+0x04` GPIO0.8–15, `+0x08` GPIO0.16–23, `+0x0C`
+GPIO0.24–31, `+0x20` GPIO1.0–7, `+0x40` GPIO2.0–7, `+0x44` GPIO2.8–15.
+
+| Broches | Fonction 1 | Réglée par |
+|---|---|---|
+| GPIO0.15–25 | bus de l'écran | `display.rs`, comme l'origine à 0,978 s |
+| GPIO2.4 | PWM du rétroéclairage | `backlight.rs` |
+| GPIO2.10/11, 2.12/13 | I2C0, I2C1 | `i2c.rs` ; l'origine les rend au GPIO entre deux échanges |
+
+Avant 0,978 s, l'origine lit l'identifiant de la dalle en pilotant ces broches à la main
+(GPIO0.16–23 en entrée, GPIO0.12 comme strobe, 5 coups) ; ce firmware saute cette lecture.
+
+Contrôles de l'émulateur : la commande `warnings` du mode `--repl` liste les périphériques
+utilisés sans leur broche ou leur horloge (écran, rétroéclairage, I2S, SARADC, RAM du cœur 1),
+`check_hardware` dans `crates/core/src/soc.rs`. L'origine et ce firmware n'en déclenchent
+aucun. `tools/hwdiff.py` compare deux traces `mmlog` (horloges, resets, état des registres).
+
 ### Double cœur  [V]
 
 Le cœur 1 (décodage) est tenu en reset par `CRU+0xCC` : `0x00040004` l'y met,
@@ -441,6 +479,9 @@ GPIO2.0 retombe donc pendant la lecture : ce n'est pas l'alimentation des puces,
 reste inconnu. Au démarrage du lecteur, sans aucun accès I2C, l'origine met aussi GPIO2.0 et
 GPIO2.1 à 1 (vers 3,7 s) puis GPIO2.0 à 0 (vers 5,2 s) ; ce firmware ne le reproduit pas.
 Après la table d'init, l'origine écrit le volume `0x5C` puis la valeur voulue.
+GPIO1.4 (passée en GPIO par `0x50010020 = 0x03000000`) est mise à 0 avec l'alimentation des
+DAC, puis à 1 54 ms après leur table d'init, avant le son : sans doute l'ampli casque ou une
+sourdine [?]. Le SDK fait de même (`cs43131.rs`).
 La balance passe par un volume différent sur chaque puce [?]. L'égaliseur, lui, est appliqué au PCM par le logiciel.
 
 Non émulé pour l'instant : prises jack, contrôleur USB. La présence du câble est le bit 1 de `0x500100E8` (GRF) : seul, il déclenche la charge, le menu USB de l'origine attend en plus une énumération par un PC.
@@ -475,10 +516,12 @@ la commande `rtc` du mode `--repl` donne son heure en secondes depuis 2000.
 ### Chien de garde  [V]
 
 DesignWare WDT à `0x40120000` : `CR +0x00`, `TORR +0x04`, `CRR +0x0C` (écrire `0x76`
-relance). L'origine l'active à 5,1 s (`TORR = 0x0D`, `CR = 0x17`) mais le relance dès 1,5 s,
-toutes les 60 ms : il est peut-être déjà armé au démarrage. Le SDK ne l'active jamais et le
-relance à chaque tic d'horloge (`sdk/src/watchdog.rs`), sans effet s'il est éteint.
-L'émulateur ne le simule pas.
+relance). L'origine ouvre son horloge (`CRU 0xA0` bit 15) et sort son reset (`0xC4` bit 15)
+à 3,83 s, l'active à 5,1 s (`TORR = 0x0D`, `CR = 0x17`), et le relance toutes les 60 ms dès
+1,5 s, sans effet tant qu'il est coupé. Le démarrage (`board.rs`, comme l'origine) le coupe
+et le tient en reset dès 4 ms : même armé par le chargeur, il ne peut pas redémarrer le
+lecteur. Le SDK ne l'active jamais ; il le relance à chaque tic (`sdk/src/watchdog.rs`), sans
+effet. L'émulateur ne le simule pas.
 
 ### Processeur : identité, fréquence, fautes  [?]
 
@@ -553,6 +596,9 @@ Relevé sur le firmware d'origine : `+0x00 = 0`, `+0x04 = 0x12C0`, `+0x08` selon
 `+0x0C = 0x10003` pour allumer et `0x10002` pour éteindre. Niveaux 1 à 5 : `0xD20`, `0x870`,
 `0x690`, `0x3C0`, `0xFF0`. Le dernier sort de la suite, et le sens de ce registre reste à établir
 sur un vrai lecteur. L'écran garde son image éteint : le délai d'écran ne touche qu'au PWM.
+Avant, la broche GPIO2.4 passe en fonction PWM (`0x50010040 = 0x03000100`), l'horloge du PWM
+s'ouvre (`CRU 0xA4 = 0x00010000`) et son reset est pulsé (`0xC4 = 0x00800080` puis
+`0x00800000`) : voir `sdk/src/backlight.rs`.
 
 ## Thèmes
 

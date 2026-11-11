@@ -19,6 +19,7 @@ mod ui;
 use echo_sdk::{backlight, board, clock, display, interrupts, power, uart};
 use engine::storage::drives::Drives;
 use ui::context::Context;
+use ui::screens::boot::BootLog;
 use ui::screens::home::{self, Tab};
 use ui::screens::{drive_select, library, menu, music_settings, now_playing, system_settings};
 
@@ -43,7 +44,12 @@ fn run() -> ! {
     display::init();
     uart::write_str("echo-firmware: demarrage\n");
 
-    let mut ctx = Context::new(Drives::open());
+    // Chaque étape s'écrit à l'écran dès qu'elle est finie, sans rien attendre.
+    let mut log = BootLog::start();
+    let mut drives = Drives::open();
+    log.storage(&mut drives);
+    let mut ctx = Context::new(drives);
+    log.ready(&ctx);
     let mut tab = Tab::Music;
     loop {
         // Retour maintenu : l'accueil revient sur l'onglet Musique, relevé sur l'origine.

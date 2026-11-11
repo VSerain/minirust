@@ -1,4 +1,4 @@
-//! Police 5×7 intégrée, de l'espace à « Z ». Le diagnostic ne lit rien sur le stockage :
+//! Police 5×7 intégrée, de l'espace à « ] ». Le diagnostic ne lit rien sur le stockage :
 //! il doit pouvoir écrire même si la mémoire du lecteur ne répond pas.
 //!
 //! Chaque caractère tient en 5 colonnes ; dans chaque octet, le bit 0 est la ligne du haut.
@@ -14,7 +14,7 @@ pub const ADVANCE: u16 = (GLYPH_WIDTH + 1) * SCALE;
 pub const LINE_HEIGHT: u16 = (GLYPH_HEIGHT + 2) * SCALE;
 
 const FIRST: u8 = b' ';
-const LAST: u8 = b'Z';
+const LAST: u8 = b']';
 const UNKNOWN: u8 = b'?';
 
 const GLYPHS: [[u8; 5]; (LAST - FIRST + 1) as usize] = [
@@ -77,6 +77,9 @@ const GLYPHS: [[u8; 5]; (LAST - FIRST + 1) as usize] = [
     [0x63, 0x14, 0x08, 0x14, 0x63], // X
     [0x03, 0x04, 0x78, 0x04, 0x03], // Y
     [0x61, 0x59, 0x49, 0x4D, 0x43], // Z
+    [0x00, 0x7F, 0x41, 0x41, 0x00], // [
+    [0x02, 0x04, 0x08, 0x10, 0x20], // \
+    [0x00, 0x41, 0x41, 0x7F, 0x00], // ]
 ];
 
 fn glyph(c: u8) -> &'static [u8; 5] {

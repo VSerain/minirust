@@ -11,7 +11,7 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 
 | Domaine | État |
 |---|---|
-| Démarrage, écran, touches, extinction | fait |
+| Démarrage, écran, touches, extinction | fait ; au lieu du chargement de l'origine, un journal façon noyau Linux (`ui/screens/boot.rs`) écrit au fil des étapes, sans attente : l'accueil arrive à 0,16 s dans l'émulateur |
 | Accueil, explorateur, carte SD, sous-dossiers, noms longs Unicode | fait |
 | Images, police et textes d'origine, 21 langues | fait |
 | MP3, FLAC, AAC, OGG, WMA, ALAC, WAV via les décodeurs d'origine | fait, testé sur de vraies pistes MP3 et FLAC, en temps réel dans le navigateur |
@@ -44,7 +44,7 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 | Écran de lecture : compteur, filtre, répétition, égaliseur, tags, format, badges, bobines, temps | fait, identique au pixel près sauf ce qui défile ; 8 formats comparés |
 | Tags ID3, Vorbis, MP4, ASF, RIFF, APE | fait pour ceux testés ; APE et DSF sans fichier |
 | Écran de volume, modes de touches A/B/C, double clic, appui long, avance rapide | fait ; mode C comparé à l'origine : l'appui long change de morceau une fois |
-| Touches des listes et menus : action au relâchement, rien au relâchement d'un appui long (> 0,5 s), plus et moins répétés toutes les 100 ms, Retour maintenu ramène à l'accueil sur l'onglet Musique | fait, mesuré sur l'origine en temps émulé |
+| Touches des listes et menus : action au relâchement, rien au relâchement d'un appui long (> 0,5 s), plus et moins répétés toutes les 100 ms, Retour maintenu ramène à l'accueil sur l'onglet Musique, y compris depuis l'accueil (avant, l'accueil tournait alors à vide et ignorait les touches) | fait, mesuré sur l'origine en temps émulé |
 | Bouton marche : clic éteint l'écran, appui long éteint | fait |
 | Listes par pages, texte défilant, tri, jusqu'à 2048 éléments par dossier | fait |
 | Pochette : disposition d'origine, JPEG baseline 4:2:0 de MP3 et FLAC, comme l'origine | fait ; réduction de l'image différente, méthode d'origine non identifiée |
@@ -96,14 +96,21 @@ Fait, d'après le journal du firmware d'origine :
   reste sous celle de l'origine ;
 - aucune attente sans fin : UART, Bluetooth, I2S et `delay_us` abandonnent si le matériel ne
   répond pas, au lieu de figer le lecteur ;
-- chien de garde relancé à chaque tic, au cas où le chargeur l'aurait armé.
+- chien de garde : coupé et tenu en reset dès le démarrage, comme l'origine ;
+- horloges, resets et fonctions de broches : comparés à l'origine (`tools/hwdiff.py`) au repos
+  et en lecture. Ajoutés : bus de l'écran, broche et horloge du rétroéclairage, horloge des
+  touches, horloges de l'I2S, de la RAM et des accélérateurs du cœur 1, GPIO1.4. L'émulateur
+  signale désormais ces oublis (commande `warnings`) ; seuls subsistent le chien de garde, les
+  broches I2C laissées en I2C au repos et les réglages liés aux 232 MHz de l'origine.
 
 Encore inconnu ou manquant :
 
 - horloge temps réel sur I2C1 : lue et réglée dans l'émulateur, mise en route de l'I2C1 jamais
   essayée sur le vrai lecteur (sans réponse, le firmware garde l'heure enregistrée) ;
 - UART de debug : l'origine le configure, pas le SDK ; les messages peuvent ne pas sortir ;
-- lecture de l'identifiant de l'écran : d'autres dalles demanderaient une autre initialisation ;
+- lecture de l'identifiant de l'écran (l'origine la fait à la main sur GPIO0.12 et 0.16–23,
+  nous la sautons) : d'autres dalles demanderaient une autre initialisation ;
+- rôle de GPIO1.4, GPIO2.9 et du reset `CRU 0xC0` bit 13, reproduits sans être compris ;
 - montée en fréquence pendant la lecture : l'origine monte, nous restons à 96 MHz ;
 - délais du reset des DAC : relevés sur l'origine (0,6 à 5,4 ms), nous prenons 10 ms par prudence ;
 - horloge rapide de la carte SD, déduite de celle de l'eMMC ;

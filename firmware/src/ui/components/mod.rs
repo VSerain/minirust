@@ -5,6 +5,7 @@ pub mod cover_art;
 pub mod dialog;
 pub mod eq_sliders;
 pub mod balance_gauge;
+pub mod console;
 pub mod format_line;
 pub mod list;
 pub mod lyrics_panel;

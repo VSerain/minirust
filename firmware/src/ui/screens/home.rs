@@ -61,6 +61,13 @@ pub fn run(ctx: &mut Context, start: Tab) -> Tab {
             usb::run(ctx);
             draw(ctx, TABS[index]);
         }
+        // Retour maintenu sur l'accueil lui-même : rien à remonter, on va à l'onglet Musique.
+        // Sans cela, `key` rendrait Retour sans fin et l'accueil tournerait à vide.
+        if ctx.take_go_home() {
+            index = TABS.iter().position(|t| *t == Tab::Music).unwrap_or(0);
+            draw(ctx, TABS[index]);
+            continue;
+        }
         match ctx.key() {
             Some(Key::Minus) => index = (index + 1) % TABS.len(),
             Some(Key::Plus) => index = (index + TABS.len() - 1) % TABS.len(),

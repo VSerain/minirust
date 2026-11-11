@@ -198,6 +198,20 @@ const SEQUENCE: &[Step] = &[
     Step::Write(0x40180084, 0x01000100),
     Step::Write(0x40180098, 0x10000000),
     Step::Write(0x40180098, 0x08000000),
+    // Seconde série de l'origine, à 6,4 ms : un diviseur à 23 et l'horloge qu'il alimente
+    // (bit 10), juste avant les premières lectures des touches. Sans doute le SARADC :
+    // 24 MHz / 24 = 1 MHz. L'émulateur ignore les horloges, d'où l'oubli.
+    Step::Write(0x4018002C, 0x00FF0017),
+    Step::Write(0x500100CC, 0x000E0006),
+    Step::Write(0x500100CC, 0x00700050),
+    Step::Write(0x500100CC, 0x00010001),
+    Step::Write(0x40180080, 0x04000000),
+    Step::Write(0x401800A4, 0x00080000),
+    // 18 ms.
+    Step::Write(0x50010040, 0x0C000000),
+    Step::Write(0x50010050, 0x00200000),
+    // 820 ms, avant l'écran : un bloc sort de reset, rôle inconnu.
+    Step::Write(0x401800C0, 0x20000000),
 ];
 
 /// À appeler tout de suite après `power::hold`, avant tout autre périphérique.

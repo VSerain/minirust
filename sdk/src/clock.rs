@@ -24,7 +24,8 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 /// Dernier résultat de `now_ms`, pour que le temps ne recule jamais.
 static LAST_MS: AtomicU32 = AtomicU32::new(0);
 
-fn core_hz() -> u32 {
+/// Fréquence du cœur, telle que réglée par `board::init`.
+pub fn core_hz() -> u32 {
     unsafe { core::ptr::read_volatile(core::ptr::addr_of!(CORE_HZ)) }
 }
 

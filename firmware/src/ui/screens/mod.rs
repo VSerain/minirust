@@ -1,6 +1,7 @@
 //! Écrans. Chacun a sa fonction `run`, qui boucle sur les touches et rend la main
 //! quand on le quitte.
 pub mod bluetooth;
+pub mod boot;
 pub mod browser;
 pub mod clock;
 pub mod custom_eq;

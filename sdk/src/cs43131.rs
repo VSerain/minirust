@@ -13,6 +13,13 @@ use crate::clock;
 const STARTUP: Pin = Pin::new(2, 0);
 const RESET: Pin = Pin::new(2, 1);
 const ENABLE: Pin = Pin::new(2, 2);
+/// GPIO1.4 : l'origine la met à 0 en allumant les DAC, puis à 1 54 ms après leur table de
+/// réglages, avant le son. Sans doute l'ampli casque ou une sourdine ; rôle à confirmer.
+const OUTPUT: Pin = Pin::new(1, 4);
+/// GRF : GPIO1.4 en GPIO, écrit par l'origine juste avant.
+const GRF_OUTPUT_PIN: u32 = 0x5001_0020;
+const OUTPUT_PIN_GPIO: u32 = 0x0300_0000;
+const OUTPUT_DELAY_MS: u32 = 54;
 const RESET_PULSES: u32 = 1;
 /// L'origine attend 1,4 ms, 0,6 ms puis 5,4 ms entre ces étapes ; 10 ms laissent de la marge.
 const RESET_MS: u32 = 10;
@@ -105,6 +112,8 @@ const INIT: &[(u32, u8, u8)] = &[
 
 /// Met les deux puces en route et sort leur reset, dans l'ordre du firmware d'origine.
 fn power_on() {
+    crate::reg::write(GRF_OUTPUT_PIN, OUTPUT_PIN_GPIO);
+    OUTPUT.output(false);
     STARTUP.output(true);
     RESET.output(true);
     ENABLE.output(true);
@@ -128,6 +137,8 @@ pub fn init() -> Result<(), Error> {
         write(LEFT, *map, *left)?;
         write(RIGHT, *map, *right)?;
     }
+    clock::delay_ms(OUTPUT_DELAY_MS);
+    OUTPUT.set(true);
     // Comme l'origine au démarrage du flux, avant le volume.
     STARTUP.set(false);
     Ok(())

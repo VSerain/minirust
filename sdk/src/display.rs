@@ -6,6 +6,7 @@
 //!
 //! Le bus a deux modes : octets pour les commandes, pixels 16 bits pour l'image.
 //! Couleurs en RGB565 : 5 bits rouge, 6 vert, 5 bleu (voir `rgb`).
+use crate::gpio::Pin;
 use crate::{clock, reg};
 use core::sync::atomic::{AtomicU8, Ordering};
 
@@ -58,7 +59,31 @@ fn command(c: u8, params: &[u8]) {
 }
 
 /// Réveille l'écran et le configure.
+/// Broches du bus de l'écran, réglées comme l'origine juste avant sa première image
+/// (0,978 s), après sa lecture de l'identifiant de la dalle, que nous sautons.
+/// GPIO0.15 à 0.25 passent en fonction 1 (le bus) : par défaut ce sont de simples GPIO, et
+/// l'émulateur, qui ignore ce multiplexage, affichait quand même.
+const PANEL_PINS: &[(u32, u32)] = &[
+    (0x5001_0044, 0x000C_0000),
+    (0x5001_0054, 0x0002_0000),
+    (0x5001_0004, 0x0300_0000), // GPIO0.12 en GPIO
+    (0x5001_0014, 0x0010_0000),
+    (0x5001_0008, 0xFFFF_5555), // GPIO0.16 à 0.23 : données
+    (0x5001_000C, 0x000F_0005), // GPIO0.24 et 0.25
+    (0x5001_0004, 0xC000_4000), // GPIO0.15
+    (0x5001_0044, 0xC000_0000),
+];
+/// Sorties posées par l'origine au même moment : GPIO0.24 et 0.25 hautes, GPIO0.15 et
+/// GPIO2.9 basses. Rôles inconnus ; les trois premières passent ensuite au bus.
+const PANEL_OUTPUTS: [(Pin, bool); 4] = [(Pin::new(0, 24), true), (Pin::new(0, 25), true), (Pin::new(0, 15), false), (Pin::new(2, 9), false)];
+
 pub fn init() {
+    for (pin, high) in PANEL_OUTPUTS {
+        pin.output(high);
+    }
+    for (address, value) in PANEL_PINS {
+        reg::write(*address, *value);
+    }
     reg::write(TIMING, TIMING_VALUE);
     command(0x11, &[]);
     clock::delay_ms(120);
