@@ -1,11 +1,13 @@
 //! Bus I2C (contrôleur Rockchip), en attente active.
 //!
-//! L'I2C relie le SoC aux composants lents, ici les deux DAC. Un échange suit
+//! L'I2C relie le SoC aux composants lents : les deux DAC sur I2C0, l'horloge temps réel
+//! sur I2C1. Un échange suit
 //! toujours le même ordre : condition START, adresse du composant, données, STOP.
 //! Le contrôleur signale chaque étape dans le registre IPD, qu'on surveille.
 use crate::reg;
 
 pub const I2C0: u32 = 0x4004_0000;
+pub const I2C1: u32 = 0x4005_0000;
 const CON: u32 = 0x00;
 const CLOCK_DIVIDER: u32 = 0x04;
 const I2C0_DIVIDER: u32 = 0x0008_0007;
@@ -19,7 +21,18 @@ const GRF_I2C0_VALUE: u32 = 0x200F_0008;
 const GRF_I2C0_PINS: u32 = 0x5001_0044;
 const GRF_I2C0_SDA: u32 = 0x0030_0010;
 const GRF_I2C0_SCL: u32 = 0x00C0_0040;
+// I2C1, relevé sur l'origine juste avant sa première lecture de l'horloge (vers 3,8 s).
+const I2C1_CLOCK_ON: u32 = 0x0010_0000;
+const I2C1_RESET_ON: u32 = 0x0800_0800;
+const I2C1_RESET_OFF: u32 = 0x0800_0000;
+const GRF_I2C1_VALUE: u32 = 0x200C_0008;
+const GRF_I2C1_SDA: u32 = 0x0C00_0C00;
+const GRF_I2C1_SCL: u32 = 0x0300_0300;
+/// L'origine écrit `0x000E000E` puis `0x001D001D` selon la fréquence du moment : on garde
+/// le plus lent, toujours sûr pour une horloge temps réel.
+const I2C1_DIVIDER: u32 = 0x001D_001D;
 const MRXADDR: u32 = 0x08;
+const MRXRADDR: u32 = 0x0C;
 const MTXCNT: u32 = 0x10;
 const MRXCNT: u32 = 0x14;
 const IPD: u32 = 0x1C;
@@ -30,6 +43,8 @@ const ENABLE: u32 = 0x01;
 const MODE_RECEIVE: u32 = 0x02;
 const START: u32 = 0x08;
 const STOP: u32 = 0x10;
+/// Répond NAK au dernier octet lu, comme le veut la fin d'une lecture I2C.
+const NAK_LAST: u32 = 0x20;
 const TX_DONE: u32 = 0x04;
 const RX_DONE: u32 = 0x08;
 const START_DONE: u32 = 0x10;
@@ -55,6 +70,18 @@ pub fn setup_i2c0() {
     reg::write(GRF_I2C0_PINS, GRF_I2C0_SDA);
     reg::write(GRF_I2C0_PINS, GRF_I2C0_SCL);
     reg::write(I2C0 + CLOCK_DIVIDER, I2C0_DIVIDER);
+}
+
+/// Relie I2C1 à ses broches et règle son horloge, comme le firmware d'origine.
+pub fn setup_i2c1() {
+    reg::write(GRF_I2C0_SELECT, GRF_I2C1_VALUE);
+    reg::write(GRF_I2C0_PINS, GRF_I2C1_SDA);
+    reg::write(GRF_I2C0_PINS, GRF_I2C1_SCL);
+    reg::write(CRU_GATES, I2C1_CLOCK_ON);
+    reg::write(CRU_RESET, I2C1_RESET_ON);
+    reg::write(CRU_RESET, I2C1_RESET_OFF);
+    reg::write(I2C1 + CON, 0);
+    reg::write(I2C1 + CLOCK_DIVIDER, I2C1_DIVIDER);
 }
 
 fn wait(base: u32, bits: u32) -> Result<(), Error> {
@@ -97,6 +124,21 @@ pub fn write(base: u32, address: u8, bytes: &[u8]) -> Result<(), Error> {
     }
     reg::write(base + MTXCNT, bytes.len() as u32 + 1);
     wait(base, TX_DONE)?;
+    end(base)
+}
+
+/// Lit dans `out` les registres du composant `address` à partir de `register` : le
+/// contrôleur envoie le numéro de registre, puis relit sans relâcher le bus.
+pub fn read_register(base: u32, address: u8, register: u8, out: &mut [u8]) -> Result<(), Error> {
+    begin(base, MODE_RECEIVE)?;
+    reg::write(base + MRXADDR, address as u32 | 1 | ADDRESS_VALID);
+    reg::write(base + MRXRADDR, register as u32 | ADDRESS_VALID);
+    reg::write(base + CON, ENABLE | MODE_RECEIVE | NAK_LAST);
+    reg::write(base + MRXCNT, out.len() as u32);
+    wait(base, RX_DONE)?;
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = (reg::read(base + RXDATA + 4 * (i as u32 / 4)) >> ((i % 4) * 8)) as u8;
+    }
     end(base)
 }
 

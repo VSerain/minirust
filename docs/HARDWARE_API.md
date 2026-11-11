@@ -445,14 +445,32 @@ La balance passe par un volume différent sur chaque puce [?]. L'égaliseur, lui
 
 Non émulé pour l'instant : prises jack, contrôleur USB. La présence du câble est le bit 1 de `0x500100E8` (GRF) : seul, il déclenche la charge, le menu USB de l'origine attend en plus une énumération par un PC.
 
-### I2C1 : horloge temps réel  [T]
+### I2C1 : horloge temps réel  [V]
 
-Vers 3,8 s puis 4,5 s, l'origine lit sur I2C1 9 octets à partir du registre `0x02` du
-composant `0x51` (`MRXADDR = 0x010000A3`, `MRXRADDR = 0x01000002`), et écrit aussi le seul
-octet `0xA2` (`MTXCNT = 3`). C'est la signature d'une horloge PCF8563 ou BM8563 : secondes,
-minutes, heures, jour, jour de semaine, mois, année à partir du registre 2, en BCD.
-L'émulateur ne la simule pas (le composant répond NAK) et ce firmware ne la lit pas encore :
-il compte l'heure depuis son démarrage.
+Une puce de type PCF8563 / BM8563 à l'adresse `0x51` (`0xA2` en 8 bits). Vers 3,8 s,
+l'origine lit 9 octets à partir du registre `0x02` (`MRXADDR = 0x010000A3`,
+`MRXRADDR = 0x01000002`, `CON = 0x23` : envoi du registre puis lecture, NAK au dernier
+octet), puis écrit `0x00` dans le registre `0x00` (horloge en marche).
+
+| Registre | Contenu (BCD) |
+|---|---|
+| `0x02` | secondes ; bit 7 : heure perdue |
+| `0x03` / `0x04` | minutes / heures (24 h) |
+| `0x05` / `0x06` | jour / jour de la semaine, 0 = dimanche |
+| `0x07` | mois ; bit 7 : siècle suivant |
+| `0x08` | année dans le siècle |
+
+Vérifié en simulant la puce : l'origine affiche alors la date et l'heure qu'elle contient,
+jour de la semaine compris.
+
+Mise en route, relevée sur l'origine : GRF `0x500100BC = 0x200C0008`, broches
+`0x50010044 = 0x0C000C00` puis `0x03000300`, horloge `0x401800A0 = 0x00100000`, reset
+`0x401800C4 = 0x08000800` puis `0x08000000`, diviseur `0x001D001D` (l'origine prend aussi
+`0x000E000E` selon la fréquence). Voir `sdk/src/rtc.rs`.
+
+L'émulateur la simule (`crates/core/src/rtc.rs`) : la page web la met à l'heure locale de
+l'ordinateur, la ligne de commande au 1er janvier 2026 à 12 h, ou à `--rtc 2026-11-11T15:42:00` ;
+la commande `rtc` du mode `--repl` donne son heure en secondes depuis 2000.
 
 ### Chien de garde  [V]
 
@@ -551,9 +569,10 @@ JPEG baseline 4:2:0 est affiché ; `cover.jpg` à côté du morceau est ignoré.
 
 Grande horloge : fond 45, chiffres 52 à 61 en x = 60, 102, 182, 224 et y = 72. Réglage : fond 590,
 six cases de 40 pixels, flèche 65 au-dessus de la case choisie. Date et heure sont un sous-menu :
-affichage, réglage et délai de l'économiseur. Dans l'émulateur, l'heure de départ est le 1er janvier
-2026 à 12 h : l'horloge matérielle (I2C1, voir plus haut) n'y est pas modélisée, le firmware
-compte depuis son démarrage.
+affichage, réglage et délai de l'économiseur. Au démarrage, l'heure vient de l'horloge temps
+réel (I2C1, voir plus haut) ; si elle ne répond pas ou l'a perdue, de l'heure enregistrée à la
+dernière extinction, qu'on lui redonne. Régler l'heure règle aussi la puce. Ensuite le firmware
+compte depuis son démarrage (`firmware/src/engine/time.rs`).
 
 ## Bluetooth (UART1 `0x400B0000`, alimentation GPIO2.7)
 

@@ -59,7 +59,7 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 | Paroles `.lrc` : à la place du titre, ou panneau à trois lignes avec pochette | fait, identique au pixel près |
 | Thèmes : images, couleurs, application immédiate | fait, 5 thèmes comparés à l'origine |
 | Délai d'écran, luminosité en direct, économie d'énergie, minuterie d'arrêt | fait, durées et registres relevés sur l'origine |
-| Horloge à volets, réglage de la date, économiseur | fait ; l'économiseur ne s'ouvre que depuis l'accueil et l'écran de lecture |
+| Horloge à volets, réglage de la date, économiseur | fait, heure gardée par l'horloge temps réel ; l'économiseur ne s'ouvre que depuis l'accueil et l'écran de lecture |
 | Sous-menus ouverts dans le panneau droit, comme l'origine | fait |
 | Filtre numérique des DAC : écrit comme l'origine, mais non simulé par l'émulateur, donc inaudible | à décider |
 | Limite de volume | fait, identique au pixel près |
@@ -100,8 +100,8 @@ Fait, d'après le journal du firmware d'origine :
 
 Encore inconnu ou manquant :
 
-- horloge temps réel sur I2C1 (`0x51`, type PCF8563) : l'origine la lit, nous pas encore
-  (sans risque : l'heure repart du 1er janvier à chaque démarrage) ;
+- horloge temps réel sur I2C1 : lue et réglée dans l'émulateur, mise en route de l'I2C1 jamais
+  essayée sur le vrai lecteur (sans réponse, le firmware garde l'heure enregistrée) ;
 - UART de debug : l'origine le configure, pas le SDK ; les messages peuvent ne pas sortir ;
 - lecture de l'identifiant de l'écran : d'autres dalles demanderaient une autre initialisation ;
 - montée en fréquence pendant la lecture : l'origine monte, nous restons à 96 MHz ;

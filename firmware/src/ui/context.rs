@@ -90,7 +90,7 @@ impl Context {
         theme::set(settings.get(Choice::Theme));
         backlight::on(settings.get(Choice::Brightness));
         let now = clock::now_ms();
-        let wall_clock = WallClock::new(settings.clock_seconds);
+        let wall_clock = WallClock::start(settings.clock_seconds);
         let mut context = Context {
             pack,
             wall_clock,
