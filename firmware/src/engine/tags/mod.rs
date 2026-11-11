@@ -1,7 +1,7 @@
 //! Tags d'un morceau : titre, artiste, album et genre, lus dans le fichier.
 //!
 //! Chaque format range ses tags à sa façon : `id3` (MP3, DSF, WAV), `vorbis` (FLAC,
-//! OGG), `mp4` (AAC, ALAC), `asf` (WMA), `riff` (WAV) et `ape`. Sans titre, le firmware
+//! OGG), `mp4` (AAC), `asf` (WMA), `riff` (WAV) et `ape`. Sans titre, le firmware
 //! d'origine affiche le nom du fichier sans son extension : on fait de même.
 mod ape;
 mod asf;
@@ -54,7 +54,7 @@ impl Tags {
             Format::Mp3 => id3::read_file(&mut reader, &mut tags),
             Format::Flac => vorbis::read_flac(&mut reader, &mut tags),
             Format::Ogg => vorbis::read_ogg(&mut reader, &mut tags),
-            Format::Aac | Format::Alac => mp4::read(&mut reader, &mut tags),
+            Format::Aac => mp4::read(&mut reader, &mut tags),
             Format::Wma => asf::read(&mut reader, &mut tags),
             Format::Wav => riff::read(&mut reader, &mut tags),
             Format::Ape => ape::read(&mut reader, &mut tags),

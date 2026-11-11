@@ -1,4 +1,4 @@
-//! Tags MP4 (AAC, ALAC) : des boîtes imbriquées, `moov/udta/meta/ilst`.
+//! Tags MP4 (AAC) : des boîtes imbriquées, `moov/udta/meta/ilst`.
 //!
 //! Chaque tag est une boîte qui contient une boîte `data` : 8 octets d'en-tête, 8 de
 //! type, puis le texte en UTF-8.

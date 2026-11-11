@@ -1,4 +1,7 @@
 //! Formats audio reconnus par leur extension.
+//!
+//! L'ALAC est retiré exprès : en 24 bits/96 kHz, son décodeur demande plus que nos 96 MHz,
+//! et le format sert peu. Un `.m4a` qui en contient est refusé, comme un fichier illisible.
 use super::mp4;
 use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::storage::file::File;
@@ -11,13 +14,12 @@ pub enum Format {
     Wav,
     Ogg,
     Flac,
-    Alac,
     Ape,
     Dff,
     Dsf,
 }
 
-const EXTENSIONS: [(&[u8], Format); 11] = [
+const EXTENSIONS: [(&[u8], Format); 10] = [
     (b".mp3", Format::Mp3),
     (b".wma", Format::Wma),
     (b".aac", Format::Aac),
@@ -25,7 +27,6 @@ const EXTENSIONS: [(&[u8], Format); 11] = [
     (b".wav", Format::Wav),
     (b".ogg", Format::Ogg),
     (b".flac", Format::Flac),
-    (b".alac", Format::Alac),
     (b".ape", Format::Ape),
     (b".dff", Format::Dff),
     (b".dsf", Format::Dsf),
@@ -37,10 +38,11 @@ impl Format {
         EXTENSIONS.iter().find(|(extension, _)| entry.has_extension(extension)).map(|(_, format)| *format)
     }
 
-    /// Format exact : ouvre le conteneur quand l'extension ne suffit pas.
+    /// Format exact : ouvre le conteneur quand l'extension ne suffit pas. `None` pour un
+    /// `.m4a` en ALAC, format retiré.
     pub fn detect(entry: &Entry, file: &mut File, volume: &mut Volume) -> Option<Format> {
         match Format::of(entry)? {
-            Format::Aac if mp4::is_alac(file, volume) => Some(Format::Alac),
+            Format::Aac if mp4::is_alac(file, volume) => None,
             format => Some(format),
         }
     }
@@ -54,7 +56,6 @@ impl Format {
             Format::Wav => 3,
             Format::Ogg => 4,
             Format::Flac => 6,
-            Format::Alac => 7,
             // Déduits de l'ordre des modules, sans fichier de test pour le confirmer.
             Format::Ape => 8,
             Format::Dff => 9,
@@ -70,7 +71,6 @@ impl Format {
             Format::Wav => b"WAV",
             Format::Ogg => b"OGG",
             Format::Flac => b"FLAC",
-            Format::Alac => b"ALAC",
             Format::Ape => b"APE",
             Format::Dff => b"DFF",
             Format::Dsf => b"DSF",

@@ -14,8 +14,8 @@ const CD_BITS: u32 = 16;
 fn badge(stream: &Stream) -> Option<Image> {
     match stream.format() {
         Format::Dff | Format::Dsf => Some(Image::BadgeDsd),
-        Format::Flac | Format::Alac | Format::Wav | Format::Ape if stream.bits() > CD_BITS => Some(Image::BadgeHr),
-        Format::Flac | Format::Alac | Format::Wav | Format::Ape => Some(Image::BadgeSq),
+        Format::Flac | Format::Wav | Format::Ape if stream.bits() > CD_BITS => Some(Image::BadgeHr),
+        Format::Flac | Format::Wav | Format::Ape => Some(Image::BadgeSq),
         _ => None,
     }
 }

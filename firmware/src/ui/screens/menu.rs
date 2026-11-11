@@ -1,6 +1,7 @@
 //! Écran de réglages à deux panneaux, le même partout : catégories à gauche, options à
 //! droite. Il est piloté par des tables (`music_settings`, `system_settings`), il suffit
 //! donc d'y ajouter une ligne pour ajouter un réglage.
+use crate::engine::playback::health;
 use crate::engine::storage::drives::Drive;
 use crate::engine::storage::settings::{Choice, Settings, MAX_BALANCE};
 use crate::resources::texts::{self, Label};
@@ -106,6 +107,26 @@ fn draw_info(ctx: &mut Context) {
         push_gigabytes(&mut label, volume.total_sectors());
     }
     list::draw_row(&mut ctx.pack, Panel::Right, 2, label.as_slice(), color, RowState::Normal);
+    // Santé de la lecture depuis l'allumage : coupures, et réserve d'avance la plus basse.
+    let mut digits = [0u16; 10];
+    let mut label = Label::ascii(b"Coupures: ");
+    for c in text::number(health::underruns(), &mut digits) {
+        label.push(*c);
+    }
+    list::draw_row(&mut ctx.pack, Panel::Right, 3, label.as_slice(), color, RowState::Normal);
+    let mut label = Label::ascii(b"Reserve: ");
+    match health::min_reserve_ms() {
+        Some(ms) => {
+            for c in text::number(ms, &mut digits) {
+                label.push(*c);
+            }
+            for c in b" ms" {
+                label.push(*c as u16);
+            }
+        }
+        None => label.push(b'-' as u16),
+    }
+    list::draw_row(&mut ctx.pack, Panel::Right, 4, label.as_slice(), color, RowState::Normal);
 }
 
 /// Aperçu de l'option dans le panneau droit, ou sa liste quand on y est entré.

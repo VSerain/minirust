@@ -14,6 +14,8 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// Échantillons confiés au DMA, à libérer quand il a fini. Zéro si rien ne sort.
 static PLAYING: AtomicUsize = AtomicUsize::new(0);
 static PLAYED_FRAMES: AtomicU32 = AtomicU32::new(0);
+/// Le moins d'échantillons restés dans l'anneau à une fin de bloc, depuis le dernier relevé.
+static LOW_WATER: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 fn send_next_block() {
     let samples = Ring.contiguous(dma::MAX_BLOCK as usize);
@@ -28,8 +30,15 @@ fn on_block_end() {
     Ring.release(played);
     PLAYED_FRAMES.fetch_add((played / SAMPLES_PER_FRAME) as u32, Ordering::Relaxed);
     if RUNNING.load(Ordering::Relaxed) {
+        LOW_WATER.fetch_min(Ring.len(), Ordering::Relaxed);
         send_next_block();
     }
+}
+
+/// Le moins d'échantillons d'avance depuis le dernier appel, s'il y a eu une fin de bloc.
+pub fn take_low_water() -> Option<usize> {
+    let low = LOW_WATER.swap(usize::MAX, Ordering::Relaxed);
+    (low != usize::MAX).then_some(low)
 }
 
 /// À appeler une fois, avant de jouer quoi que ce soit.

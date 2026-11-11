@@ -1,4 +1,5 @@
-//! Conteneur MP4 : juste assez pour savoir s'il contient de l'AAC ou de l'ALAC.
+//! Conteneur MP4 : juste assez pour savoir s'il contient de l'AAC ou de l'ALAC, que ce
+//! firmware ne lit pas.
 //!
 //! Le fichier est une suite de boîtes : une taille, un nom, puis le contenu. La
 //! description des pistes est dans la boîte `moov`, où figure le nom du codec.

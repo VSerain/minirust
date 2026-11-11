@@ -6,7 +6,7 @@
 //! - `format.rs` : reconnaître un fichier ;
 //! - `modules.rs` : charger un décodeur d'origine dans le cœur 1 ;
 //! - `stock.rs` : dialoguer avec lui ;
-//! - `mp4.rs` : distinguer AAC et ALAC, qui partagent l'extension `.m4a`.
+//! - `mp4.rs` : repérer l'ALAC (format retiré) parmi les `.m4a`, sinon de l'AAC.
 //!
 //! Pour remplacer un décodeur par le tien (`firmware/decoders/` contient déjà FLAC),
 //! il suffit d'offrir les mêmes fonctions que `stock::StockCodec`.

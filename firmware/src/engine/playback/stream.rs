@@ -1,6 +1,6 @@
 //! Lecture d'un morceau : la source remplit l'anneau, et cette partie le vide vers
 //! la sortie audio. `pump` est à appeler en boucle, il ne bloque jamais longtemps.
-use super::feeder;
+use super::{feeder, health};
 use super::sink::Sink;
 use super::wav_source::WavSource;
 use crate::engine::codecs::format::Format;
@@ -102,6 +102,9 @@ pub struct Stream {
     sink: Sink,
     /// Position du dernier saut. Les trames jouées depuis sont comptées par `feeder`.
     start_ms: u32,
+    /// Vrai quand le son sort en continu : un anneau vide est alors une coupure. Faux au
+    /// départ, après une pause ou un saut, le temps que l'anneau se remplisse.
+    flowing: bool,
 }
 
 impl Stream {
@@ -118,7 +121,7 @@ impl Stream {
         output::set_rate(rate);
         let mut sink = Sink::default();
         sink.set_equalizer(Equalizer::new(settings.get(Choice::Equalizer), source.hertz(), &settings.custom_eq));
-        Some(Stream { source, sink, start_ms: 0 })
+        Some(Stream { source, sink, start_ms: 0, flowing: false })
     }
 
     /// Fait avancer la lecture. Renvoie `false` quand le morceau est terminé.
@@ -126,12 +129,17 @@ impl Stream {
         self.source.pump(volume, &mut self.sink);
         if paused {
             feeder::pause();
+            self.flowing = false;
             return true;
         }
         let finished = self.source.finished();
+        if !finished {
+            self.check_health();
+        }
         // On attend un bloc entier : repartir sur trois fois rien casserait le son à nouveau.
         if finished || self.sink.ring.len() >= dma::MAX_BLOCK as usize {
             feeder::resume();
+            self.flowing = !finished;
         }
         !(finished && feeder::idle() && self.sink.ring.len() == 0)
     }
@@ -142,8 +150,25 @@ impl Stream {
         self.source.busy(&self.sink)
     }
 
+    /// Note la réserve d'avance, et une coupure si l'anneau s'est vidé en pleine lecture.
+    fn check_health(&mut self) {
+        let low = feeder::take_low_water();
+        if !self.flowing {
+            return;
+        }
+        if let Some(samples) = low {
+            let frames = (samples / WAV_CHANNELS as usize) as u64;
+            health::note_reserve((frames * MILLISECONDS / self.source.hertz().max(1) as u64) as u32);
+        }
+        if feeder::idle() {
+            health::note_underrun();
+            self.flowing = false;
+        }
+    }
+
     /// Saute à `position_ms`. Ce qui était prêt à sortir est abandonné.
     pub fn seek(&mut self, position_ms: u32) {
+        self.flowing = false;
         feeder::reset();
         self.source.seek(position_ms);
         self.start_ms = position_ms;

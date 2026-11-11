@@ -14,7 +14,7 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 | Démarrage, écran, touches, extinction | fait ; au lieu du chargement de l'origine, un journal façon noyau Linux (`ui/screens/boot.rs`) écrit au fil des étapes, sans attente : l'accueil arrive à 0,16 s dans l'émulateur |
 | Accueil, explorateur, carte SD, sous-dossiers, noms longs Unicode | fait |
 | Images, police et textes d'origine, 21 langues | fait |
-| MP3, FLAC, AAC, OGG, WMA, ALAC, WAV via les décodeurs d'origine | fait, testé sur de vraies pistes MP3 et FLAC, en temps réel dans le navigateur |
+| MP3, FLAC, AAC, OGG, WMA, WAV via les décodeurs d'origine | fait, testé sur de vraies pistes MP3 et FLAC, puis AAC, WMA et WAV 24 bits/192 kHz générés, en temps réel dans le navigateur |
 | APE, DFF, DSF | branchés, sans fichier de test |
 | Fréquences 44,1, 48, 88,2, 96, 176,4 et 192 kHz, réglages relevés sur l'origine | fait, débit réel mesuré en WAV ; sous 44,1 kHz refusé |
 | Répétition, aléatoire, morceau suivant et précédent, onglet Lecture | fait |
@@ -65,6 +65,7 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 | Limite de volume | fait, identique au pixel près |
 | Restauration des réglages | fait |
 | Formatage de la mémoire interne et de la carte | retiré à la demande de l'utilisateur. Choix voulu. Vérifié avant retrait : nos fichiers étaient bien effacés ; dans l'émulateur, ceux de l'origine restaient visibles |
+| Lecture de l'ALAC (`.m4a` en Apple Lossless, `.alac`) | retirée à la demande de l'utilisateur, format peu utilisé : en 24 bits/96 kHz il demande plus que nos 96 MHz. Un tel fichier est refusé comme illisible ; l'AAC en `.m4a` reste lu |
 | Option « passer au dossier suivant » | fait, testé sur deux dossiers |
 | Niveau réel de batterie, icônes, message et extinction batterie faible | fait, seuils de l'origine |
 | Détection du jack | non identifiée : aucune réaction observable de l'origine dans l'émulateur |
@@ -129,7 +130,15 @@ Encore inconnu ou manquant :
 - lecture de l'identifiant de l'écran (l'origine la fait à la main sur GPIO0.12 et 0.16–23,
   nous la sautons) : d'autres dalles demanderaient une autre initialisation ;
 - rôle de GPIO1.4, GPIO2.9 et du reset `CRU 0xC0` bit 13, reproduits sans être compris ;
-- montée en fréquence pendant la lecture : l'origine monte, nous restons à 96 MHz ;
+- montée en fréquence pendant la lecture : l'origine choisit une fréquence par format au
+  lancement du morceau et la garde, pause comprise (WAV 44,1 kHz : 205 MHz, FLAC 48 kHz :
+  224 MHz, MP3 48 kHz : 232 MHz). Nous restons à 96 MHz : MP3 et FLAC 48 kHz y occupent le
+  cœur 1 à 12–13 %, le WAV le cœur 0 à 4 %, AAC et WMA le cœur 1 à 19–24 %. L'ALAC
+  24 bits/96 kHz ne tenait pas (format retiré depuis) : il lui faut environ 114 M cycles/s sur le cœur 1 (l'origine,
+  à 205 MHz, l'y occupe à 56 %), soit plus que nos 96 MHz ; 156 coupures en 12 s. Le WAV
+  24/192 passe avec 10 ms de réserve seulement (l'anneau ne tient que 85 ms à 192 kHz). Si un
+  format lourd venait à manquer de puissance : monter la fréquence selon la charge du cœur 1. Coupures et réserve minimale sont comptées par
+  `engine/playback/health.rs` et affichées dans « Informations produit » ;
 - délais du reset des DAC : relevés sur l'origine (0,6 à 5,4 ms), nous prenons 10 ms par prudence ;
 - horloge rapide de la carte SD, déduite de celle de l'eMMC ;
 - table de sections de l'en-tête (`0x70`…) et découpage en modules, laissés vides ;

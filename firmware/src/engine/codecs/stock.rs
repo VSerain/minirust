@@ -48,7 +48,6 @@ const INFO_CODEC_AGAIN: usize = 9;
 const INFO_CONTAINER: usize = 10;
 const CONTAINER_FLAGS_MP4: u32 = 0x0002_0100;
 const CONTAINER_AAC: u32 = 7;
-const CONTAINER_ALAC: u32 = 0xD;
 
 /// Fiche renvoyée par le décodeur, en octets depuis son début.
 const RESULT_POSITION_MS: u32 = 0x00;
@@ -148,10 +147,6 @@ fn fill_info(format: Format, size: u32) -> u32 {
         Format::Aac => {
             info[0] = CONTAINER_FLAGS_MP4;
             info[INFO_CONTAINER] = CONTAINER_AAC;
-        }
-        Format::Alac => {
-            info[0] = CONTAINER_FLAGS_MP4;
-            info[INFO_CONTAINER] = CONTAINER_ALAC;
         }
         _ => {}
     }
@@ -262,7 +257,7 @@ impl StockCodec {
                 }
                 Some((FILE_INFO_DONE, _)) => {
                     self.quiet = Some(QUIET_PUMPS);
-                    self.closed = matches!(self.format, Format::Ogg | Format::Alac);
+                    self.closed = matches!(self.format, Format::Ogg);
                 }
                 _ => {}
             }
@@ -309,8 +304,8 @@ impl StockCodec {
         }
         self.taken = 0;
         self.waiting = None;
-        // Les décodeurs MP4 ne signalent pas la fin : seule la durée la marque.
-        let mp4 = matches!(self.format, Format::Aac | Format::Alac);
+        // Le décodeur MP4 ne signale pas la fin : seule la durée la marque.
+        let mp4 = self.format == Format::Aac;
         if mp4 && word(result + RESULT_POSITION_MS) >= self.duration_ms {
             self.finished = true;
         } else {
