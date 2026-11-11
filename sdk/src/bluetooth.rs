@@ -3,6 +3,8 @@
 use crate::gpio::Pin;
 use crate::reg;
 
+/// Lectures du statut avant d'abandonner une trame.
+const SEND_POLL_LIMIT: u32 = 100_000;
 const POWER: Pin = Pin::new(2, 7);
 const BASE: u32 = 0x400B_0000;
 const DATA: u32 = BASE;
@@ -30,7 +32,10 @@ pub fn power(on: bool) {
 /// Envoie une trame.
 pub fn send(bytes: &[u8]) {
     for byte in bytes {
-        while reg::read(LINE_STATUS) & TX_EMPTY == 0 {}
+        // Un module muet ou absent perd la trame au lieu de figer le lecteur.
+        if !(0..SEND_POLL_LIMIT).any(|_| reg::read(LINE_STATUS) & TX_EMPTY != 0) {
+            return;
+        }
         reg::write(DATA, *byte as u32);
     }
 }

@@ -202,6 +202,8 @@ const SEQUENCE: &[Step] = &[
 
 /// À appeler tout de suite après `power::hold`, avant tout autre périphérique.
 pub fn init() {
+    // Avant la séquence : jusqu'au premier tic d'horloge, rien d'autre ne le relance.
+    crate::watchdog::feed();
     for step in SEQUENCE {
         match *step {
             Step::Write(address, value) if address == GPIO2_DATA || address == GPIO2_DIRECTION => {

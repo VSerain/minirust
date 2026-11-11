@@ -34,3 +34,4 @@ pub mod probe;
 pub mod reg;
 pub mod uart;
 pub mod usb;
+pub mod watchdog;

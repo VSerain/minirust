@@ -31,8 +31,10 @@ pub struct Zone {
     pub end: End,
 }
 
-/// Zones à mesurer, et la limite de chaque test.
-const ZONES: [(&str, u32, u32); 2] = [("SYSTEME", 0x0300_0000, 0x0020_0000), ("COEUR 1", 0x0100_0000, 0x0010_0000)];
+/// Zones à mesurer, et la limite de chaque test. Celle du cœur 1 s'arrête où commencent
+/// ses périphériques (`0x01060000` : accélérateur LPC, puis son DMA) : y écrire un motif
+/// pourrait lancer un transfert.
+const ZONES: [(&str, u32, u32); 2] = [("SYSTEME", 0x0300_0000, 0x0020_0000), ("COEUR 1", 0x0100_0000, 0x0006_0000)];
 /// Code et pile de ce firmware : voir `link.x`.
 const OWN_START: u32 = 0x0305_0000;
 const OWN_END: u32 = 0x0307_A000;

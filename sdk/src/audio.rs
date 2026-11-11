@@ -7,6 +7,8 @@
 //! `fs = PLL / 5 / 4 / 64`. Par exemple 56 448 kHz donnent 44,1 kHz.
 use crate::{dma, interrupts, reg};
 
+/// Lectures avant de renoncer à attendre la remise à zéro de l'I2S.
+const CLEAR_POLL_LIMIT: u32 = 100_000;
 const BASE: u32 = 0x4003_0000;
 const TXCR: u32 = BASE;
 const RXCR: u32 = BASE + 0x04;
@@ -74,7 +76,12 @@ impl Rate {
 pub fn start(rate: Rate) {
     reg::write(XFER, 0);
     reg::write(CLR, CLEAR_TX);
-    while reg::read(CLR) & CLEAR_TX != 0 {}
+    // Borné : une I2S qui ne répond pas donnera du silence, pas un lecteur figé.
+    for _ in 0..CLEAR_POLL_LIMIT {
+        if reg::read(CLR) & CLEAR_TX == 0 {
+            break;
+        }
+    }
     reg::write(TXCR, FORMAT_32_BIT);
     reg::write(RXCR, FORMAT_32_BIT);
     match rate {

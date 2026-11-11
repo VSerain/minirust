@@ -6,6 +6,8 @@
 use crate::reg;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+/// Lectures identiques du compteur au-delà desquelles on le considère arrêté.
+const FROZEN_LIMIT: u32 = 100_000;
 const SYST_CSR: u32 = 0xE000_E010;
 const SYST_RVR: u32 = 0xE000_E014;
 const SYST_CVR: u32 = 0xE000_E018;
@@ -40,6 +42,7 @@ pub fn start() {
 /// Interruption SysTick.
 pub(crate) unsafe extern "C" fn on_tick() {
     TICKS.fetch_add(1, Ordering::Relaxed);
+    crate::watchdog::feed();
 }
 
 /// Attend au moins `us` microsecondes, en bouclant (le CPU reste occupé).
@@ -48,8 +51,15 @@ pub fn delay_us(us: u32) {
     let period = period();
     let mut left = us.saturating_mul(per_us);
     let mut last = reg::read(SYST_CVR);
+    let mut frozen = 0;
     while left != 0 {
         let now = reg::read(SYST_CVR);
+        // Un compteur arrêté (SysTick pas encore lancé, ou pas d'horloge) ferait boucler
+        // pour toujours : on rend la main, l'attente aura été trop courte.
+        frozen = if now == last { frozen + 1 } else { 0 };
+        if frozen > FROZEN_LIMIT {
+            return;
+        }
         // Le compteur décompte, et repart de la période quand il arrive à zéro.
         let passed = if now <= last { last - now } else { last + period - now };
         last = now;

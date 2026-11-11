@@ -11,7 +11,7 @@ que le SDK (`../sdk`). Il affiche ce que le vrai lecteur a dans le ventre :
 | `REGLAGE … MHZ` | fréquence que le SDK croit avoir réglée |
 | `REF … MHZ` | horloge de référence déclarée par `STCALIB` ; sinon le registre brut |
 | `SYSTEME … KO` | RAM trouvée à partir de `0x03000000`, test limité à 2 Mo |
-| `COEUR 1 … KO` | RAM trouvée à partir de `0x01000000`, test limité à 1 Mo |
+| `COEUR 1 … KO` | RAM trouvée à partir de `0x01000000`, test limité à 384 Ko : au-delà commencent les registres du cœur 1 |
 
 Après chaque taille, la raison de l'arrêt : `FAUTE` (l'adresse n'existe pas), `VIDE` (elle
 ne garde pas ce qu'on y écrit), `MIROIR` (elle retombe sur le début de la zone), `LIMITE`
@@ -36,8 +36,8 @@ diag/build.sh
 ```
 
 Produit `DIAGECHO.IMG` (8 Go) et `MINIDIAG.IMG` (512 Mo), identiques. Dans l'émulateur, la
-fréquence n'est pas mesurable et la RAM répond jusqu'à la limite : seuls les chiffres du vrai
-lecteur comptent.
+fréquence n'est pas mesurable et la RAM vaut ce qu'il simule (`SYSTEME 1024 KO VIDE`,
+`COEUR 1 384 KO LIMITE`) : seuls les chiffres du vrai lecteur comptent.
 
 ## Essai sur le lecteur de rechange (512 Mo)
 

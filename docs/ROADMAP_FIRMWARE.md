@@ -90,11 +90,19 @@ Fait, d'après le journal du firmware d'origine :
 - broches, horloges et PLL du système (`sdk/src/board.rs`, 177 étapes dans le même ordre) ;
 - contrôleur de stockage : FIFO, horloge carte, attentes (`sdk/src/mmc.rs`) ;
 - alimentation des DAC, I2C0, 72 réglages DAC, PLL audio et I2S ;
-- format de l'image : 32 Mio, date de build, CRC Rockchip.
+- format de l'image : 32 Mio, date de build, CRC Rockchip ;
+- accès mémoire : un parcours de lecture (8 Go et 512 Mo) ne touche aucune adresse hors de la
+  RAM et des blocs utilisés par l'origine (commande `unknown` de l'émulateur), et la RAM utilisée
+  reste sous celle de l'origine ;
+- aucune attente sans fin : UART, Bluetooth, I2S et `delay_us` abandonnent si le matériel ne
+  répond pas, au lieu de figer le lecteur ;
+- chien de garde relancé à chaque tic, au cas où le chargeur l'aurait armé.
 
 Encore inconnu ou manquant :
 
-- bus I2C1 `0x40050000`, 11 registres écrits par l'origine, rôle à établir ;
+- horloge temps réel sur I2C1 (`0x51`, type PCF8563) : l'origine la lit, nous pas encore
+  (sans risque : l'heure repart du 1er janvier à chaque démarrage) ;
+- UART de debug : l'origine le configure, pas le SDK ; les messages peuvent ne pas sortir ;
 - lecture de l'identifiant de l'écran : d'autres dalles demanderaient une autre initialisation ;
 - montée en fréquence pendant la lecture : l'origine monte, nous restons à 96 MHz ;
 - délais du reset des DAC : relevés sur l'origine (0,6 à 5,4 ms), nous prenons 10 ms par prudence ;

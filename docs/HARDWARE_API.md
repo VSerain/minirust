@@ -88,6 +88,18 @@ base : à `0x03050000`, aucun des 3357 `BL` du module 0 ne vise cette zone.
 | `0x60000000+` | DMA, USB, SD/eMMC, LCD | [T] |
 | `0xE000E000` | SCS Cortex-M3 (NVIC, SysTick) | [V] |
 
+Blocs de 64 Ko hors RAM que l'origine utilise (relevé de l'émulateur, `known_block` dans
+`crates/core/src/soc.rs`) : `0x0000`, `0x0106`, `0x0107`, `0x4003`–`0x4005`, `0x4009`,
+`0x400B`–`0x400D`, `0x400F`, `0x4011`, `0x4012`, `0x4016`–`0x4018`, `0x5001`–`0x5003`,
+`0x6000`–`0x6003`, `0x6005`, `0x6007`. Ailleurs, l'émulateur rend 0 et perd les écritures,
+comme une mémoire absente (sur le vrai lecteur, l'accès peut aussi fauter). La commande
+`unknown FICHIER` du mode `--repl` liste ces accès ; un parcours de lecture n'en trouve
+aucun, ni pour l'origine ni pour ce firmware, sur les deux modèles.
+
+L'origine occupe la SRAM système jusqu'à `0x0308D000` (environ 564 Ko) ; ce firmware jusqu'à
+`0x0307A000` plus la pochette au-dessus. Sa pile (`0x03070000–0x0307A000`) garde au moins
+8 Ko de marge pendant la lecture.
+
 ### Secteur réservé au firmware Rust
 
 `0x41000` : réglages de `firmware/`, signature `ERST`, puis volume et balance. Ce secteur
@@ -152,6 +164,7 @@ Cœur 1 : IRQ 1 synthèse MPEG, 7 IMDCT, 9–12 mailbox, 40 DMA 2.
 | SARADC | `0x400D0000` | [V] |
 | PWM rétroéclairage | `0x400F0000` | [T] |
 | MAILBOX | `0x40110000` | [T] |
+| Chien de garde (DW WDT) | `0x40120000` | [V] voir plus bas |
 | CRU | `0x40180000` | [V] PLL |
 | GRF | `0x50010000` | [V] |
 | DMAC (DW_ahb_dmac) | `0x60000000` | [V] |
@@ -432,6 +445,23 @@ La balance passe par un volume différent sur chaque puce [?]. L'égaliseur, lui
 
 Non émulé pour l'instant : prises jack, contrôleur USB. La présence du câble est le bit 1 de `0x500100E8` (GRF) : seul, il déclenche la charge, le menu USB de l'origine attend en plus une énumération par un PC.
 
+### I2C1 : horloge temps réel  [T]
+
+Vers 3,8 s puis 4,5 s, l'origine lit sur I2C1 9 octets à partir du registre `0x02` du
+composant `0x51` (`MRXADDR = 0x010000A3`, `MRXRADDR = 0x01000002`), et écrit aussi le seul
+octet `0xA2` (`MTXCNT = 3`). C'est la signature d'une horloge PCF8563 ou BM8563 : secondes,
+minutes, heures, jour, jour de semaine, mois, année à partir du registre 2, en BCD.
+L'émulateur ne la simule pas (le composant répond NAK) et ce firmware ne la lit pas encore :
+il compte l'heure depuis son démarrage.
+
+### Chien de garde  [V]
+
+DesignWare WDT à `0x40120000` : `CR +0x00`, `TORR +0x04`, `CRR +0x0C` (écrire `0x76`
+relance). L'origine l'active à 5,1 s (`TORR = 0x0D`, `CR = 0x17`) mais le relance dès 1,5 s,
+toutes les 60 ms : il est peut-être déjà armé au démarrage. Le SDK ne l'active jamais et le
+relance à chaque tic d'horloge (`sdk/src/watchdog.rs`), sans effet s'il est éteint.
+L'émulateur ne le simule pas.
+
 ### Processeur : identité, fréquence, fautes  [?]
 
 Registres standard du Cortex-M3, lus par `sdk/src/cpu.rs` et `sdk/src/probe.rs`. Sur le vrai
@@ -522,7 +552,8 @@ JPEG baseline 4:2:0 est affiché ; `cover.jpg` à côté du morceau est ignoré.
 Grande horloge : fond 45, chiffres 52 à 61 en x = 60, 102, 182, 224 et y = 72. Réglage : fond 590,
 six cases de 40 pixels, flèche 65 au-dessus de la case choisie. Date et heure sont un sous-menu :
 affichage, réglage et délai de l'économiseur. Dans l'émulateur, l'heure de départ est le 1er janvier
-2026 à 12 h : aucune horloge matérielle n'y est modélisée, le firmware compte depuis son démarrage.
+2026 à 12 h : l'horloge matérielle (I2C1, voir plus haut) n'y est pas modélisée, le firmware
+compte depuis son démarrage.
 
 ## Bluetooth (UART1 `0x400B0000`, alimentation GPIO2.7)
 
