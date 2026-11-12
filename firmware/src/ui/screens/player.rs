@@ -288,6 +288,9 @@ fn change_track(ctx: &mut Context, plus_key: bool) {
 fn press(ctx: &mut Context, view: &mut View, action: Action, plus_key: bool) {
     match action {
         Action::ChangeTrack => change_track(ctx, plus_key),
+        // Écran éteint, l'écran de volume serait invisible : la touche règle le volume
+        // directement, comme sur le firmware d'origine.
+        Action::ShowVolume | Action::StepVolume if !ctx.screen_on() => volume::step_blind(ctx, plus_key),
         Action::ShowVolume | Action::StepVolume => {
             volume::run(ctx, (action == Action::StepVolume).then_some(plus_key));
             draw_screen(ctx, view);

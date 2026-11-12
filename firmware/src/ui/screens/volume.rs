@@ -51,14 +51,25 @@ fn draw(ctx: &mut Context, title: Text, shown: u8) {
     volume_gauge::draw_value(&mut ctx.pack, shown);
 }
 
-fn change(ctx: &mut Context, plus_key: bool) {
+/// Monte ou baisse le volume d'un pas, sans rien dessiner ; rend le nouveau niveau.
+fn step(ctx: &mut Context, plus_key: bool) -> u8 {
     // Le réglage « inverser les touches de volume » échange leur sens.
     let up = plus_key != swapped(ctx);
     let limit = ctx.settings.volume_limit();
     let volume = &mut ctx.settings.volume;
     *volume = if up { (*volume + 1).min(limit) } else { volume.saturating_sub(1) };
-    let volume = *volume;
     apply_volume(&ctx.settings);
+    ctx.settings.volume
+}
+
+/// Écran éteint : un pas de volume, sans ouvrir l'écran, comme le firmware d'origine.
+pub fn step_blind(ctx: &mut Context, plus_key: bool) {
+    step(ctx, plus_key);
+    ctx.settings.save();
+}
+
+fn change(ctx: &mut Context, plus_key: bool) {
+    let volume = step(ctx, plus_key);
     let swapped = swapped(ctx);
     status_bar::draw_volume(&mut ctx.pack, volume);
     draw_reel(ctx, volume);
