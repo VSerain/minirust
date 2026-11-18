@@ -104,6 +104,8 @@ pub struct Decoder {
     /// Dans la rangée en cours : prochain groupe de blocs, et prochaine colonne réduite.
     across: usize,
     out_column: usize,
+    /// Côté des blocs calculés : 8, ou 4, 2, 1 pour une image bien plus grande que la sortie.
+    reduced: usize,
 }
 
 /// Transformée inverse sur huit valeurs, en virgule fixe sur 12 bits.
@@ -154,6 +156,39 @@ fn idct(block: &[i32; BLOCK], out: &mut [u8; BLOCK]) {
         for i in 0..4 {
             out[y * 8 + i] = ((even[i] + odd[i] + ROUND2) >> PASS2_SHIFT).clamp(0, 255) as u8;
             out[y * 8 + 7 - i] = ((even[i] - odd[i] + ROUND2) >> PASS2_SHIFT).clamp(0, 255) as u8;
+        }
+    }
+}
+
+/// `C(u) cos((2x+1)uπ/2n)` sur 12 bits, pour une transformée inverse réduite à n × n.
+const REDUCED_2: [[i32; 2]; 2] = [[2896, 2896], [2896, -2896]];
+const REDUCED_4: [[i32; 4]; 4] = [[2896, 3784, 2896, 1567], [2896, 1567, -2896, -3784], [2896, -1567, -2896, 3784], [2896, -3784, 2896, -1567]];
+const REDUCED_SHIFT: u32 = 12;
+
+/// Transformée inverse réduite : `n` × `n` pixels (1, 2 ou 4, rangés à la suite) à partir
+/// des seules fréquences basses. Chaque pixel vaut la moyenne des (8/n)² pixels qu'il
+/// remplace : pour une grande pochette réduite à 125 pixels, inutile de les calculer tous.
+fn idct_reduced(block: &[i32; BLOCK], n: usize, out: &mut [u8; BLOCK]) {
+    let table = |x: usize, u: usize| -> i32 {
+        match n {
+            1 => 2896,
+            2 => REDUCED_2[x][u],
+            _ => REDUCED_4[x][u],
+        }
+    };
+    let mut rows = [[0i32; 4]; 4];
+    for v in 0..n {
+        for x in 0..n {
+            let sum: i32 = (0..n).map(|u| table(x, u) * block[v * 8 + u]).sum();
+            rows[v][x] = (sum + (1 << (REDUCED_SHIFT - 1))) >> REDUCED_SHIFT;
+        }
+    }
+    // Facteur 1/4 de la transformée JPEG, et le décalage de 128.
+    const SHIFT: u32 = REDUCED_SHIFT + 2;
+    for y in 0..n {
+        for x in 0..n {
+            let sum: i64 = (0..n).map(|v| table(y, v) as i64 * rows[v][x] as i64).sum();
+            out[y * n + x] = (((sum + (1 << (SHIFT - 1))) >> SHIFT) + 128).clamp(0, 255) as u8;
         }
     }
 }
@@ -256,6 +291,14 @@ impl Decoder {
         let longest = self.width.max(self.height);
         self.out_width = (self.width * SIZE / longest).max(1);
         self.out_height = (self.height * SIZE / longest).max(1);
+        // Au moins un pixel calculé par pixel affiché.
+        let scale = self.width / self.out_width;
+        self.reduced = match scale {
+            0..=1 => BLOCK_SIZE,
+            2..=3 => 4,
+            4..=7 => 2,
+            _ => 1,
+        };
         let mcu_width = BLOCK_SIZE * self.max_across;
         self.mcus_across = (self.width + mcu_width - 1) / mcu_width;
         Some(())
@@ -385,11 +428,14 @@ impl Decoder {
 
     fn block(&mut self, index: usize, out: &mut [u8; BLOCK], volume: &mut Volume) {
         let component = self.components[index];
-        let quant = self.quant[component.quant];
-        let dc_table = self.dc[component.dc_table];
+        // Lues sur place : les recopier à chaque bloc (près de 600 octets) coûtait un sixième du
+        // décodage. Elles ne bougent pas pendant le décodage d'une image.
+        let quant = unsafe { &*(&self.quant[component.quant] as *const [u16; BLOCK]) };
+        let dc_table = unsafe { &*(&self.dc[component.dc_table] as *const Huffman) };
         let ac_table = &self.ac[component.ac_table] as *const Huffman;
+        let n = self.reduced;
         let mut block = [0i32; BLOCK];
-        let size = self.symbol(&dc_table, volume) as u32;
+        let size = self.symbol(dc_table, volume) as u32;
         let dc = component.dc + self.signed(size, volume);
         self.components[index].dc = dc;
         block[0] = dc * quant[0] as i32;
@@ -410,10 +456,17 @@ impl Decoder {
                 break;
             }
             let place = ZIGZAG[position] as usize;
-            block[place] = self.signed(size, volume) * quant[place] as i32;
+            let value = self.signed(size, volume);
+            if place % BLOCK_SIZE < n && place / BLOCK_SIZE < n {
+                block[place] = value * quant[place] as i32;
+            }
             position += 1;
         }
-        idct(&block, out);
+        if n == BLOCK_SIZE {
+            idct(&block, out);
+        } else {
+            idct_reduced(&block, n, out);
+        }
     }
 
     fn restart(&mut self, volume: &mut Volume) {
@@ -443,7 +496,8 @@ impl Decoder {
         let component = &self.components[index];
         let (x, y) = (x * component.across / self.max_across, y * component.down / self.max_down);
         let block = &blocks[(y / BLOCK_SIZE) * component.across + x / BLOCK_SIZE];
-        block[(y % BLOCK_SIZE) * BLOCK_SIZE + x % BLOCK_SIZE] as i32
+        let n = self.reduced;
+        block[(y % BLOCK_SIZE) * n / BLOCK_SIZE * n + (x % BLOCK_SIZE) * n / BLOCK_SIZE] as i32
     }
 
     /// Décode des groupes de blocs de la rangée en cours pendant au plus `budget_ms`, et
@@ -568,5 +622,6 @@ fn decoder() -> &'static mut Decoder {
         out_row: 0,
         across: 0,
         out_column: 0,
+        reduced: BLOCK_SIZE,
     })
 }
