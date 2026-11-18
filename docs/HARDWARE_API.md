@@ -592,6 +592,53 @@ La balance passe par un volume différent sur chaque puce. Essai sur le vrai lec
 
 Non émulé pour l'instant : prises jack, contrôleur USB. La présence du câble est le bit 1 de `0x500100E8` (GRF) : seul, il déclenche la charge, le menu USB de l'origine attend en plus une énumération par un PC.
 
+### Contrôleur USB  [T]
+
+Synopsys DWC2 (OTG) en mode device à `0x60080000` : registres globaux (`+0x04` GOTGINT,
+`+0x08` GAHBCFG, `+0x10` GRSTCTL, `+0x14` GINTSTS, `+0x18` GINTMSK), device (`+0x800` DCFG,
+`+0x804` DCTL, `+0x810`–`+0x81C` masques), point 0 (`+0x900` DIEPCTL0, `+0xB00` DOEPCTL0),
+`+0xE00` PCGCCTL. Chaînes de debug de l'origine : `USB:Detect Start`, `USB:SPEED_HIGH`…
+
+Câble branché, l'origine (relevé de l'émulateur, 18/11/2026) ouvre l'horloge et libère les
+resets, puis règle le PHY dans le GRF, avant de toucher au contrôleur :
+
+```
+40180080 = 00800000          CRU : porte d'horloge (bit 7 ouvert)
+401800C0 = 00020000, 00040000, 00010000   resets relâchés (bits 1, 2, 0)
+500100B8 = 00010000
+500100B4 = 000E0002, puis 00010000
+50010098 = 00040004
+50010088 = 0C000C00
+50010084 = E01F0003
+5001008C = 001C0014
+50010080 = 00070004
+```
+
+Détail des fonctions de l'origine (`0x030689D4`) : porte `0x80` bit 7 puis `0x98` bit 10
+ouvertes (5 µs après chacune), resets bits 1, 2, 0 relâchés (5 ms après chacun), 5 ms, PHY
+(`B8`, `B4`, `98`, `B4`), 200 ms, puis les quatre réglages `88`, `84`, `8C`, `80`, puis le cœur.
+
+Interruption **5** (bit 21 des registres NVIC, comptés en exceptions). Contrôleur utilisé
+sans DMA (`GAHBCFG = 0x81`) : tout passe par les FIFO, statut de réception lu par `GRXSTSP`.
+Les FIFO gardent leur taille par défaut. Les bits de `DAINT` (donc `GINTSTS.IEPINT/OEPINT`)
+ne montent que pour les causes non masquées dans `DIEPMSK`/`DOEPMSK` : un pilote sans masques
+doit lire `DOEPINTn` lui-même, ou traiter le SETUP au retrait de son statut (genre 4).
+
+**Détection d'un PC** : l'origine attend d'abord un *suspend* (`GINTSTS` bit 11, le bus reste
+au repos quelques ms après le branchement) puis un *reset* (bit 12). Alors seulement (« Detect
+Ok »), elle relance le contrôleur avec sa vraie pile : stockage de masse (classe 08/06/50),
+VID `071B` PID `3203`, « ECHO MINI », points 1 IN et 1 OUT en bulk 512 octets, et l'écran
+« USB connecté ». Une charge seule ne produit ni l'un ni l'autre.
+
+L'émulateur modélise ce contrôleur (`crates/core/src/usb.rs`) avec un PC simulé qui énumère
+le périphérique : la pile de l'origine va au bout sans changement. REPL : `usb 1`,
+`usbhost FICHIER` (ce que voit le PC), `usblog FICHIER` (accès aux registres, avec le PC de
+l'instruction), `serial FICHIER` (ce que le port série USB a reçu).
+
+Le firmware Rust, version `etapes`, s'en sert comme port série (CDC ACM, `sdk/src/usb.rs`,
+VID `1209` PID `0001` de test pid.codes) : les lignes du journal y partent en entier,
+précédées du temps en ms. Pas encore essayé sur un vrai lecteur.
+
 ### I2C1 : horloge temps réel  [V]
 
 Une puce de type PCF8563 / BM8563 à l'adresse `0x51` (`0xA2` en 8 bits). Vers 3,8 s,

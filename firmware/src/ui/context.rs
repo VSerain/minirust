@@ -197,6 +197,10 @@ impl Context {
 
     /// Vrai une fois quand le câble USB vient d'être branché.
     pub fn usb_plugged(&mut self) -> bool {
+        // Version de diagnostic : pas d'écran USB, le câble porte le port série (`tick`).
+        if cfg!(feature = "etapes") {
+            return false;
+        }
         let cable = usb::cable();
         let plugged = cable && !self.usb_cable;
         self.usb_cable = cable;
@@ -259,6 +263,14 @@ impl Context {
 
     /// Fait avancer la lecture. Les écrans animés l'appellent dans leur boucle.
     pub fn tick(&mut self) {
+        // Version de diagnostic : le câble USB sert au port série des relevés.
+        #[cfg(feature = "etapes")]
+        {
+            if usb::cable() && !usb::started() {
+                usb::start();
+            }
+            usb::poll();
+        }
         self.player.tick(&mut self.drives, &mut self.settings);
         self.bluetooth.poll();
         self.follow_bluetooth();

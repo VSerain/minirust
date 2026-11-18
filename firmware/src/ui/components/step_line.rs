@@ -7,7 +7,7 @@
 use crate::resources::console_font::{draw_char, ADVANCE, LINE_HEIGHT};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use echo_sdk::display::{rgb, HEIGHT, WIDTH};
-use echo_sdk::{interrupts, keys};
+use echo_sdk::{clock, interrupts, keys, usb};
 
 const INK: u16 = rgb(255, 220, 60);
 const OLD_INK: u16 = rgb(160, 140, 40);
@@ -71,8 +71,56 @@ fn line(label: &str, values: &[u32]) -> [u8; COLUMNS] {
     text
 }
 
+/// Écrit un nombre en décimal à la suite de `out`.
+fn push_number(out: &mut [u8], at: &mut usize, value: u32) {
+    let mut digits = [0u8; 10];
+    let (mut n, mut used) = (value, 0);
+    loop {
+        digits[used] = b'0' + (n % 10) as u8;
+        used += 1;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for i in (0..used).rev() {
+        if *at < out.len() {
+            out[*at] = digits[i];
+            *at += 1;
+        }
+    }
+}
+
+/// La même ligne sur le port série USB, entière, précédée du temps en ms.
+fn to_usb(label: &str, values: &[u32]) {
+    if !usb::started() {
+        return;
+    }
+    let mut text = [0u8; 160];
+    let mut at = 0;
+    push_number(&mut text, &mut at, clock::now_ms());
+    for b in b" ".iter().chain(label.as_bytes()) {
+        if at < text.len() {
+            text[at] = *b;
+            at += 1;
+        }
+    }
+    for &value in values {
+        if at < text.len() {
+            text[at] = b' ';
+            at += 1;
+        }
+        push_number(&mut text, &mut at, value);
+    }
+    let end = at.min(text.len() - 2);
+    text[end..end + 2].copy_from_slice(b"\r\n");
+    usb::write(&text[..end + 2]);
+    usb::poll();
+}
+
 /// Une étape qui commence.
 pub fn draw(label: &'static str) {
+    to_usb(label, &[]);
     log(&line(label, &[]));
 }
 
@@ -93,5 +141,6 @@ pub fn draw_values(label: &'static str, values: &[u32]) {
 
 /// Une étape et ses valeurs, sans attendre.
 pub fn draw_status(label: &'static str, values: &[u32]) {
+    to_usb(label, values);
     log(&line(label, values));
 }
