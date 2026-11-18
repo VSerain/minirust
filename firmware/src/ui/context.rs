@@ -3,6 +3,7 @@
 //! Attendre une touche fait aussi avancer la lecture : c'est ce qui laisse la musique
 //! jouer pendant qu'on parcourt les menus.
 use super::gestures::{Gesture, Gestures};
+use crate::engine::profile::{self, Part};
 use crate::engine::battery::{self, Battery};
 use crate::engine::bluetooth::{Bluetooth, Device, Headset};
 use crate::engine::playback::output;
@@ -273,7 +274,9 @@ impl Context {
             super::console::poll(self);
         }
         self.player.tick(&mut self.drives, &mut self.settings);
+        let started = profile::begin();
         self.bluetooth.poll();
+        profile::end(Part::Bluetooth, started);
         self.follow_bluetooth();
     }
 
@@ -369,8 +372,13 @@ impl Context {
     pub fn gesture(&mut self) -> Option<Gesture> {
         self.tick();
         self.check_timers();
+        let started = profile::begin();
         self.check_battery();
-        let Some(gesture) = self.gestures.poll() else {
+        profile::end(Part::Battery, started);
+        let started = profile::begin();
+        let polled = self.gestures.poll();
+        profile::end(Part::Keys, started);
+        let Some(gesture) = polled else {
             if !self.player.is_busy() {
                 interrupts::sleep();
             }

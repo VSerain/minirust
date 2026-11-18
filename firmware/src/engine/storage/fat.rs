@@ -310,7 +310,9 @@ impl Volume {
     }
 
     pub(super) fn read_sector(&self, lba: u32, out: &mut [u8; SECTOR]) -> bool {
+        let started = crate::engine::profile::begin();
         let ok = self.host.read(lba, out).is_ok();
+        crate::engine::profile::end(crate::engine::profile::Part::Storage, started);
         if !ok {
             crate::engine::trace::status("FICHIER: LECTURE EN ECHEC, LBA", &[lba]);
         }
@@ -319,7 +321,9 @@ impl Volume {
 
     /// Lit plusieurs secteurs consécutifs d'une seule commande.
     pub(super) fn read_sectors(&self, lba: u32, out: &mut [u8]) -> bool {
+        let started = crate::engine::profile::begin();
         let ok = self.host.read_blocks(lba, out).is_ok();
+        crate::engine::profile::end(crate::engine::profile::Part::Storage, started);
         if !ok {
             crate::engine::trace::status("FICHIER: LECTURE EN ECHEC, LBA", &[lba]);
         }

@@ -29,6 +29,7 @@ CHUNK = 512
 REPLY_TIMEOUT = 5.0
 RETURN_TIMEOUT = 20.0
 SHOW_AFTER = 4.0
+DRAIN = 1.0
 
 
 def section(elf, name):
@@ -96,6 +97,12 @@ def main():
         open(args.payload + '.bin', 'wb').write(blob)
         return
     fd = open_port(args.port)
+    # Ce qui attendait déjà (relevés) part d'abord : on le laisse passer avant la commande.
+    end = time.time() + DRAIN
+    while time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            os.read(fd, 4096)
+            end = max(end, time.time() + 0.3)
     os.write(fd, command.encode() + b'\r\n')
     read_until(fd, ('pret', 'charger'), REPLY_TIMEOUT)
     started = time.time()

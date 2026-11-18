@@ -97,6 +97,21 @@ pub fn now_ms() -> u32 {
     now
 }
 
+/// Microsecondes depuis `start`, pour mesurer des durées courtes. Repart de zéro toutes les
+/// 71 minutes environ : ne comparer que des instants proches, par `wrapping_sub`.
+pub fn now_us() -> u32 {
+    let period = period();
+    let (ticks, count) = loop {
+        let ticks = TICKS.load(Ordering::Relaxed);
+        let count = reg::read(SYST_CVR);
+        if TICKS.load(Ordering::Relaxed) == ticks {
+            break (ticks, count);
+        }
+    };
+    let per_us = (core_hz() / 1_000_000).max(1);
+    ticks.wrapping_mul(MS_PER_TICK * 1000).wrapping_add((period - 1 - count.min(period - 1)) / per_us)
+}
+
 pub fn delay_ms(ms: u32) {
     delay_us(ms.saturating_mul(1000));
 }

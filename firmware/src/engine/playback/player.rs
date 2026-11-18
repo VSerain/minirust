@@ -19,6 +19,7 @@ const PUMP_BUDGET_MS: u32 = 8;
 /// Temps d'un tour quand une pochette est en cours : le son passe d'abord, elle prend le reste.
 const COVER_TICK_MS: u32 = 12;
 use super::feeder;
+use crate::engine::profile::{self, Part};
 use echo_sdk::clock;
 use super::output;
 use super::playlist;
@@ -302,7 +303,10 @@ impl Player {
     fn step_cover(&mut self, drives: &mut Drives) {
         let Some(decoder) = &mut self.cover else { return };
         let Some(volume) = drives.volume(queued(self.index).drive) else { return };
-        if decoder.step(volume, COVER_TICK_MS, || false) {
+        let cover_started = profile::begin();
+        let done = decoder.step(volume, COVER_TICK_MS, || false);
+        profile::end(Part::Cover, cover_started);
+        if done {
             self.cover_size = Some(decoder.size());
             self.cover = None;
         }
@@ -349,6 +353,12 @@ impl Player {
 
     /// Fait avancer la lecture. À appeler sans cesse, et enchaîne les morceaux.
     pub fn tick(&mut self, drives: &mut Drives, settings: &mut Settings) {
+        let started = profile::tick_begins();
+        self.advance(drives, settings);
+        profile::tick_ends(started);
+    }
+
+    fn advance(&mut self, drives: &mut Drives, settings: &mut Settings) {
         let Some(stream) = &mut self.stream else { return self.step_cover(drives) };
         let Some(volume) = drives.volume(queued(self.index).drive) else { return self.stop() };
         // Tant qu'il y a du travail, on enchaîne : sur le vrai lecteur, l'interface ne rend la
@@ -377,7 +387,10 @@ impl Player {
             let Some(decoder) = &mut self.cover else { break };
             stepped = true;
             let left = budget.saturating_sub(clock::now_ms().wrapping_sub(start));
-            if decoder.step(volume, left, || stream.urgent()) {
+            let cover_started = profile::begin();
+            let done = decoder.step(volume, left, || stream.urgent());
+            profile::end(Part::Cover, cover_started);
+            if done {
                 self.cover_size = Some(decoder.size());
                 self.cover = None;
             }

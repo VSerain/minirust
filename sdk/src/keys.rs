@@ -4,7 +4,7 @@
 //! différente, donc l'ADC lit une valeur différente selon le bouton enfoncé.
 //! Le bouton marche/arrêt, lui, a sa propre broche.
 use crate::{adc, clock, gpio::Pin};
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, Ordering};
 
 const POWER_KEY: Pin = Pin::new(2, 5);
 
@@ -55,12 +55,22 @@ fn held_virtually() -> Option<Key> {
     KEYS.get(rank as usize - 1).copied()
 }
 
+/// Dernière lecture brute de l'échelle des boutons, pour le diagnostic.
+static LAST_READING: AtomicU16 = AtomicU16::new(0);
+
+/// La lecture brute derrière le dernier `pressed`.
+pub fn last_reading() -> u16 {
+    LAST_READING.load(Ordering::Relaxed)
+}
+
 /// Le bouton enfoncé en ce moment, s'il y en a un.
 pub fn pressed() -> Option<Key> {
     if POWER_KEY.is_high() {
         return Some(Key::Power);
     }
-    decode(adc::read(adc::CHANNEL_KEYS)).or_else(held_virtually)
+    let reading = adc::read(adc::CHANNEL_KEYS);
+    LAST_READING.store(reading, Ordering::Relaxed);
+    decode(reading).or_else(held_virtually)
 }
 
 /// Détecte les appuis : signale chaque appui une seule fois, même s'il dure.

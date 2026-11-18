@@ -227,6 +227,13 @@ bits 2:0 canal, bit 3 alimentation, bit 4 START, bit 5 activation IRQ, bit 6 fin
 
 Canal 0, batterie : `mV = (val × 2) × 2500 / 1024`. Sous 3400 mV hors USB, le firmware s'éteint.
 
+Contrôle (`+0x08`) : canal bits 2:0, alimentation bit 3, départ bit 4, interruption bit 5,
+fin de conversion bit 6. **Le bit 6 ne monte que si le bit 5 est mis** (vrai lecteur,
+18/11/2026) : sans lui, une attente du bit 6 finit toujours par expiration (~20 ms par
+lecture, la boucle des écrans perdait les deux tiers de son temps sur les boutons). Le bit 5
+seul ne déclenche rien tant que l'interruption 20 reste coupée dans le NVIC. L'origine, elle,
+enchaîne ses conversions dans cette interruption (`0x03060DA2`).
+
 Canal 1, échelle de résistances (seuils lus dans le firmware, `0x03062854`) :
 
 | Lecture | Touche | Code interne |

@@ -16,6 +16,7 @@ pub mod effects;
 pub mod library;
 pub mod lyrics;
 pub mod playback;
+pub mod profile;
 pub mod storage;
 pub mod tags;
 pub mod time;

@@ -394,7 +394,12 @@ fn on_setup() {
         SET_LINE_CODING => s.line_coding_coming = true,
         GET_LINE_CODING => reply(&s.line_coding.clone()),
         SET_CONTROL_LINE_STATE => {
-            s.open = value & 1 != 0;
+            let open = value & 1 != 0;
+            // À l'ouverture, on repart à vide : ce qui attendait date d'avant.
+            if open && !s.open && s.sending == 0 {
+                (s.out_start, s.out_len) = (0, 0);
+            }
+            s.open = open;
             send_ep0(&[]);
         }
         _ if setup[0] & 0x60 == 0 => stall_ep0(),
@@ -470,10 +475,12 @@ fn send_pending() {
     s.sending = count;
 }
 
-/// Ajoute des octets à envoyer au PC. Sans PC ou anneau plein, ils sont perdus (comptés).
+/// Ajoute des octets à envoyer au PC. Port fermé ou anneau plein, ils sont perdus (comptés) :
+/// gardées sans lecteur, les lignes remplissaient l'anneau, et la réponse suivante, attendue
+/// par le PC qui venait d'ouvrir le port, se perdait.
 pub fn write(bytes: &[u8]) {
     let s = serial();
-    if !s.started {
+    if !s.started || !s.open {
         return;
     }
     for b in bytes {

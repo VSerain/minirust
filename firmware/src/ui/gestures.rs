@@ -55,6 +55,9 @@ impl Gestures {
 
     /// Ignore la touche déjà enfoncée, par exemple celle qui a allumé le lecteur.
     pub fn absorb(&mut self) {
+        // Un clic de plus ou moins en attente appartenait à l'écran d'avant : lancé depuis une
+        // liste juste après un plus, un morceau ouvrait sinon le volume en arrivant.
+        self.pending = None;
         self.held = keys::pressed();
         self.long = true;
         self.last_repeat = u32::MAX;
@@ -91,7 +94,19 @@ impl Gestures {
             return None;
         }
         self.candidate = None;
+        // Un autre bouton pendant l'attente d'un double clic : c'était un clic simple, il passe
+        // d'abord, et le nouvel appui au tour suivant.
+        if let (Some((waiting, _)), Some(new)) = (self.pending, key) {
+            if new != waiting && key != self.held {
+                self.pending = None;
+                self.candidate = Some(key);
+                return Some(Gesture::Click(waiting));
+            }
+        }
         if key != self.held {
+            // Version `etapes` : 0 aucun, 1 marche, 2 moins, 3 plus, 4 play, 5 menu, 6 retour.
+            let code = |k: Option<Key>| k.map_or(0, |k| k as u32 + 1);
+            crate::engine::trace::status("BOUTON AVANT APRES ADC", &[code(self.held), code(key), keys::last_reading() as u32]);
             let gesture = self.held.and_then(|previous| self.released(previous, now));
             self.held = key;
             self.since = now;
