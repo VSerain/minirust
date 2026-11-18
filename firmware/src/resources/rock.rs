@@ -6,6 +6,7 @@
 //! interne, à un offset fixe choisi par `tools/pack_firmware.py`.
 use super::ids::{FIRST_THEMED, IMAGES_PER_THEME, REFERENCE_THEME};
 use super::Image;
+use core::sync::atomic::{AtomicU32, Ordering};
 use echo_sdk::display;
 use echo_sdk::mmc::{Host, EMMC, SECTOR};
 
@@ -23,6 +24,11 @@ const REELS_TABLE: u32 = 4;
 const WORD_BYTES: u32 = 4;
 const ZONE_BYTES: u32 = 8;
 const NOTHING_LOADED: u32 = u32::MAX;
+/// Secteurs lus d'avance, d'une seule commande (8 Ko).
+const AHEAD_SECTORS: usize = 16;
+static mut AHEAD: [u8; AHEAD_SECTORS * SECTOR] = [0; AHEAD_SECTORS * SECTOR];
+/// Premier secteur présent dans `AHEAD`.
+static AHEAD_LBA: AtomicU32 = AtomicU32::new(NOTHING_LOADED);
 /// Rouge pur : couleur transparente des boîtes de message d'origine.
 const KEY: u16 = 0xF800;
 /// Place dans le pack de chaque thème du menu : bleu et or y sont inversés.
@@ -66,11 +72,21 @@ impl Pack {
             return true;
         }
         self.loaded = NOTHING_LOADED;
-        let done = self.host.read(lba, &mut self.sector).is_ok();
-        if done {
-            self.loaded = lba;
+        // Les secteurs se lisent par paquets d'une seule commande : un secteur à la fois, le
+        // fond plein écran (108 Ko) prenait ~280 ms sur le vrai lecteur.
+        let ahead = unsafe { &mut *core::ptr::addr_of_mut!(AHEAD) };
+        let first = AHEAD_LBA.load(Ordering::Relaxed);
+        if lba.wrapping_sub(first) >= AHEAD_SECTORS as u32 {
+            AHEAD_LBA.store(NOTHING_LOADED, Ordering::Relaxed);
+            if self.host.read_blocks(lba, ahead).is_err() {
+                return false;
+            }
+            AHEAD_LBA.store(lba, Ordering::Relaxed);
         }
-        done
+        let at = (lba - AHEAD_LBA.load(Ordering::Relaxed)) as usize * SECTOR;
+        self.sector.copy_from_slice(&ahead[at..at + SECTOR]);
+        self.loaded = lba;
+        true
     }
 
     /// Mot de 16 bits à `position`, qui doit être paire.

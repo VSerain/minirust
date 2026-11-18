@@ -24,7 +24,7 @@ const OUTPUT_DELAY_MS: u32 = 54;
 /// lancement du premier flux, et la remonte juste après avoir baissé `STARTUP` : sans doute
 /// une sourdine de la sortie casque contre le claquement de mise en route. Rôle à confirmer.
 const QUIET: Pin = Pin::new(2, 14);
-const QUIET_MS: u32 = 58;
+pub const QUIET_MS: u32 = 58;
 const RESET_PULSES: u32 = 1;
 const POWER_PAUSE_MS: u32 = 54;
 const AMPLIFIER_PAUSE_MS: u32 = 8;
@@ -110,7 +110,7 @@ const INIT: &[(u32, u8, u8)] = &[
     (0x010010, 0x00, 0x00),
 ];
 
-/// Réglages que l'origine écrit une fois l'horloge audio en route (`start_output`).
+/// Réglages que l'origine écrit une fois l'horloge audio en route (`prepare_output`, `release_output`).
 const SERIAL_PORT: &[(u32, u8, u8)] = &[(0x05000A, 0x07, 0x0F), (0x05000B, 0x07, 0x0F)];
 /// Volume d'attente de l'origine, avant le vrai volume.
 const START_ATTENUATION: u8 = 0x69;
@@ -148,28 +148,33 @@ pub fn init() -> Result<(), Error> {
     Ok(())
 }
 
-/// Fin de la mise en route, à appeler une fois l'horloge audio (PLL et I2S) lancée depuis
-/// quelques dizaines de ms : l'origine règle la fréquence et le port série des puces
-/// horloge en marche, puis lâche `STARTUP` sous la sourdine `QUIET`. Nous lancions le son
-/// avant l'horloge : claquement, et premier morceau parfois abîmé sur le vrai lecteur.
-pub fn start_output(rate_code: u8) -> Result<(), Error> {
-    let both = |map: u32, left: u8, right: u8| -> Result<(), Error> {
-        write(LEFT, map, left)?;
-        write(RIGHT, map, right)
-    };
-    for (map, left, right) in SERIAL_PORT {
-        both(*map, *left, *right)?;
-    }
+/// Fin de la mise en route, première moitié : l'horloge audio a tourné à vide puis s'est
+/// arrêtée (`audio::pause_clock`). Comme l'origine : port série, fréquence, volume
+/// d'attente, puis sourdine `QUIET` avant de relancer l'horloge. Nous lancions le son avant
+/// l'horloge : claquement, et premier morceau parfois abîmé sur le vrai lecteur.
+pub fn prepare_output(rate_code: u8) -> Result<(), Error> {
+    serial_port()?;
     set_rate(rate_code)?;
     set_volume(LEFT, START_ATTENUATION)?;
     set_volume(RIGHT, START_ATTENUATION)?;
     QUIET.output(false);
-    for (map, left, right) in SERIAL_PORT {
-        both(*map, *left, *right)?;
-    }
-    clock::delay_ms(QUIET_MS);
+    Ok(())
+}
+
+/// Seconde moitié, l'horloge audio relancée juste avant : on lâche `STARTUP`, puis la
+/// sourdine. L'origine laisse ~58 ms sous sourdine, horloge arrêtée, avant la relance.
+pub fn release_output() -> Result<(), Error> {
+    serial_port()?;
     STARTUP.set(false);
     QUIET.output(true);
+    Ok(())
+}
+
+fn serial_port() -> Result<(), Error> {
+    for (map, left, right) in SERIAL_PORT {
+        write(LEFT, *map, *left)?;
+        write(RIGHT, *map, *right)?;
+    }
     Ok(())
 }
 

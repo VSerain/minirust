@@ -16,6 +16,8 @@ fn set_speed(fast: bool) {
 
 /// Temps d'affilée que `tick` peut donner au son, en ms.
 const PUMP_BUDGET_MS: u32 = 8;
+/// Temps d'un tour quand une pochette est en cours : le son passe d'abord, elle prend le reste.
+const COVER_TICK_MS: u32 = 12;
 use super::feeder;
 use echo_sdk::clock;
 use super::output;
@@ -84,6 +86,9 @@ pub struct Player {
     /// Pochette en cours de décodage, puis sa taille une fois finie.
     cover: Option<&'static mut jpeg::Decoder>,
     cover_size: Option<(usize, usize)>,
+    /// Pochette affichée : dossier du morceau et taille de l'image. Le morceau suivant d'un
+    /// même album porte souvent la même : elle n'est alors pas décodée à nouveau.
+    cover_key: (u32, u32),
     /// Change à chaque nouveau morceau : l'écran sait ainsi quand tout redessiner.
     serial: u32,
 }
@@ -105,6 +110,7 @@ impl Player {
             lyrics: None,
             cover: None,
             cover_size: None,
+            cover_key: (0, 0),
             serial: 0,
         }
     }
@@ -267,10 +273,14 @@ impl Player {
             self.lyrics = Lyrics::open(volume, folder, entry);
         }
         self.cover = None;
-        self.cover_size = None;
-        if settings.get(Choice::CoverArt) == OPTION_ON {
-            self.cover = cover::locate(entry, volume, format).and_then(|place| jpeg::Decoder::open(entry, place, volume));
+        let place = if settings.get(Choice::CoverArt) == OPTION_ON { cover::locate(entry, volume, format) } else { None };
+        let key = place.map_or((0, 0), |place| (folder, place.length));
+        if key == self.cover_key && self.cover_size.is_some() && key != (0, 0) {
+            return;
         }
+        self.cover_size = None;
+        self.cover_key = key;
+        self.cover = place.and_then(|place| jpeg::Decoder::open(entry, place, volume));
     }
 
     /// Reprend paroles et pochette après un changement d'option.
@@ -288,11 +298,11 @@ impl Player {
         self.cover_size
     }
 
-    /// Avance le décodage de la pochette d'une rangée.
+    /// Avance le décodage de la pochette, sans morceau en cours.
     fn step_cover(&mut self, drives: &mut Drives) {
         let Some(decoder) = &mut self.cover else { return };
         let Some(volume) = drives.volume(queued(self.index).drive) else { return };
-        if decoder.step(volume) {
+        if decoder.step(volume, COVER_TICK_MS, || false) {
             self.cover_size = Some(decoder.size());
             self.cover = None;
         }
@@ -339,19 +349,41 @@ impl Player {
 
     /// Fait avancer la lecture. À appeler sans cesse, et enchaîne les morceaux.
     pub fn tick(&mut self, drives: &mut Drives, settings: &mut Settings) {
-        // La pochette passe après le son : elle n'avance que si le moteur audio attend.
-        if !self.stream.as_ref().map_or(false, |stream| stream.busy()) {
-            self.step_cover(drives);
-        }
-        let Some(stream) = &mut self.stream else { return };
+        let Some(stream) = &mut self.stream else { return self.step_cover(drives) };
         let Some(volume) = drives.volume(queued(self.index).drive) else { return self.stop() };
         // Tant qu'il y a du travail, on enchaîne : sur le vrai lecteur, l'interface ne rend la
         // main que toutes les dizaines de ms, et un seul passage par tour hachait le son.
         // Borné pour que les touches restent réactives.
+        //
+        // La pochette prend les creux : seulement avec assez de réserve (`comfortable`, au
+        // début d'un morceau elle est vide et le son coupait), et elle rend la main dès que le
+        // cœur 1 attend quelque chose (`urgent`). Par pas fixes faits à part du son, le cœur 1
+        // restait sans travail pendant chaque pas, la réserve baissait, et la moitié des tours
+        // sautaient la pochette : 7,7 s pour 1,2 s de calcul sur le vrai lecteur.
+        let held = self.paused || self.held;
         let start = clock::now_ms();
-        let mut playing = stream.pump(volume, self.paused || self.held);
-        while playing && stream.busy() && clock::now_ms().wrapping_sub(start) < PUMP_BUDGET_MS {
-            playing = stream.pump(volume, self.paused || self.held);
+        let budget = if self.cover.is_some() { COVER_TICK_MS } else { PUMP_BUDGET_MS };
+        let mut stepped = false;
+        let mut playing = stream.pump(volume, held);
+        while playing && clock::now_ms().wrapping_sub(start) < budget {
+            let cover_turn = self.cover.is_some() && stream.comfortable() && !stream.urgent();
+            if !cover_turn {
+                if !stream.busy() {
+                    break;
+                }
+                playing = stream.pump(volume, held);
+                continue;
+            }
+            let Some(decoder) = &mut self.cover else { break };
+            stepped = true;
+            let left = budget.saturating_sub(clock::now_ms().wrapping_sub(start));
+            if decoder.step(volume, left, || stream.urgent()) {
+                self.cover_size = Some(decoder.size());
+                self.cover = None;
+            }
+        }
+        if let (false, Some(decoder)) = (stepped, &mut self.cover) {
+            decoder.note_skipped();
         }
         if playing {
             return;

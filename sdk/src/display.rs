@@ -8,7 +8,7 @@
 //! Couleurs en RGB565 : 5 bits rouge, 6 vert, 5 bleu (voir `rgb`).
 use crate::gpio::Pin;
 use crate::{clock, reg};
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 const BASE: u32 = 0x6007_0000;
 const CON: u32 = BASE;
@@ -54,7 +54,20 @@ const INIT: &[(u8, &[u8])] = &[
     (0x21, &[]),
 ];
 
+/// Vrai si des pixels ont pu partir depuis la dernière commande.
+static PIXELS_SENT: AtomicBool = AtomicBool::new(false);
+/// Temps laissé au VOP pour finir d'envoyer ses pixels avant de repasser en commandes.
+const DRAIN_US: u32 = 4;
+
 fn command(c: u8, params: &[u8]) {
+    // Le VOP garde des pixels en attente sans faire patienter le cœur. Juste après une image
+    // envoyée d'une traite, une commande partait trop tôt et se perdait : sur le vrai
+    // lecteur, la pochette (125 px de large) était dessinée dans la fenêtre de l'image
+    // d'avant (136 px), en biais. L'origine, plus lente (un appel de fonction par pixel), ne
+    // le voit pas ; l'émulateur non plus.
+    if PIXELS_SENT.swap(false, Ordering::Relaxed) {
+        clock::delay_us(DRAIN_US);
+    }
     reg::write(CON, CON_BYTES);
     reg::write(COMMAND, c as u32);
     for p in params {
@@ -116,6 +129,7 @@ pub fn window(x: u16, y: u16, width: u16, height: u16) {
     command(ROW_ADDRESS, &[(y0 >> 8) as u8, y0 as u8, (y1 >> 8) as u8, y1 as u8]);
     command(MEMORY_WRITE, &[]);
     reg::write(CON, CON_PIXELS);
+    PIXELS_SENT.store(true, Ordering::Relaxed);
 }
 
 /// Mode assombri : chaque composante des pixels envoyés est décalée de ce nombre de bits.

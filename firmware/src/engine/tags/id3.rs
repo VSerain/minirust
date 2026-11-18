@@ -28,6 +28,8 @@ fn field_of(name: &[u8]) -> Option<Field> {
         b"TPE1" | b"TP1" => Some(Field::Artist),
         b"TALB" | b"TAL" => Some(Field::Album),
         b"TCON" | b"TCO" => Some(Field::Genre),
+        b"TRCK" | b"TRK" => Some(Field::Track),
+        b"TPOS" | b"TPA" => Some(Field::Disc),
         _ => None,
     }
 }

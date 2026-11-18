@@ -14,6 +14,10 @@ use crate::engine::storage::file::File;
 use echo_sdk::mmc::SECTOR;
 
 const CURSOR: usize = 0;
+/// Lu d'une seule commande quand les secteurs se suivent : un secteur à la fois, une
+/// pochette de quelques centaines de Ko prenait des secondes sur le vrai lecteur, et le son
+/// coupait pendant ce temps.
+const BUFFER_BYTES: usize = 16 * SECTOR;
 const BLOCK: usize = 64;
 const BLOCK_SIZE: usize = 8;
 /// Au plus deux blocs d'une composante sur chaque axe.
@@ -66,7 +70,12 @@ struct Component {
 pub struct Decoder {
     file: File,
     end: u32,
-    buffer: [u8; SECTOR],
+    /// Version `etapes` : pas faits, temps passé dedans (ms), tours sautés faute de réserve de
+    /// son, et départ du décodage.
+    steps: u32,
+    working_ms: u32,
+    skipped: u32,
+    started_ms: u32,
     at: usize,
     filled: usize,
     bits: u32,
@@ -92,6 +101,9 @@ pub struct Decoder {
     mcu_row: usize,
     /// Prochaine ligne de l'image réduite à remplir.
     out_row: usize,
+    /// Dans la rangée en cours : prochain groupe de blocs, et prochaine colonne réduite.
+    across: usize,
+    out_column: usize,
 }
 
 /// Transformée inverse sur huit valeurs, en virgule fixe sur 12 bits.
@@ -161,8 +173,10 @@ impl Decoder {
         decoder.file = File::new(entry);
         decoder.file.seek(CURSOR, place.offset);
         decoder.end = place.offset + place.length;
+        (decoder.steps, decoder.working_ms, decoder.skipped, decoder.started_ms) = (0, 0, 0, echo_sdk::clock::now_ms());
         (decoder.at, decoder.filled, decoder.bits, decoder.bit_count, decoder.marker) = (0, 0, 0, 0, None);
         (decoder.restart_interval, decoder.mcu_row, decoder.out_row, decoder.width) = (0, 0, 0, 0);
+        (decoder.across, decoder.out_column) = (0, 0);
         decoder.read_headers(volume)?;
         Some(decoder)
     }
@@ -170,15 +184,15 @@ impl Decoder {
     fn byte(&mut self, volume: &mut Volume) -> Option<u8> {
         if self.at == self.filled {
             let left = self.end.saturating_sub(self.file.position(CURSOR)) as usize;
-            let wanted = left.min(SECTOR);
-            self.filled = if wanted == 0 { 0 } else { self.file.read(CURSOR, volume, self.buffer.as_mut_ptr(), wanted) };
+            let wanted = left.min(BUFFER_BYTES);
+            self.filled = if wanted == 0 { 0 } else { self.file.read(CURSOR, volume, buffer().as_mut_ptr(), wanted) };
             self.at = 0;
             if self.filled == 0 {
                 return None;
             }
         }
         self.at += 1;
-        Some(self.buffer[self.at - 1])
+        Some(buffer()[self.at - 1])
     }
 
     fn word(&mut self, volume: &mut Volume) -> Option<usize> {
@@ -432,8 +446,11 @@ impl Decoder {
         block[(y % BLOCK_SIZE) * BLOCK_SIZE + x % BLOCK_SIZE] as i32
     }
 
-    /// Décode une rangée de blocs. Vrai quand l'image est finie.
-    pub fn step(&mut self, volume: &mut Volume) -> bool {
+    /// Décode des groupes de blocs de la rangée en cours pendant au plus `budget_ms`, et
+    /// s'arrête plus tôt dès que `wanted` le demande (le son a besoin du cœur 0). Au moins un
+    /// groupe par appel. Vrai quand l'image est finie. Une rangée entière d'une grande
+    /// pochette prenait des dizaines de ms d'un coup sur le vrai lecteur, et le son coupait.
+    pub fn step(&mut self, volume: &mut Volume, budget_ms: u32, mut wanted: impl FnMut() -> bool) -> bool {
         let (mcu_width, mcu_height) = (BLOCK_SIZE * self.max_across, BLOCK_SIZE * self.max_down);
         let top = self.mcu_row * mcu_height;
         // Lignes de l'image réduite qui tombent dans cette rangée.
@@ -442,8 +459,12 @@ impl Decoder {
         while end_row < self.out_height && end_row * self.height / self.out_height < top + mcu_height {
             end_row += 1;
         }
-        let mut out_column = 0;
-        for across in 0..self.mcus_across {
+        let started = echo_sdk::clock::now_ms();
+        self.steps += 1;
+        let mut stop = self.across;
+        while stop < self.mcus_across && (stop == self.across || (echo_sdk::clock::now_ms().wrapping_sub(started) < budget_ms && !wanted())) {
+            let across = stop;
+            stop += 1;
             if self.restart_interval != 0 {
                 if self.restart_left == 0 {
                     self.restart(volume);
@@ -458,8 +479,8 @@ impl Decoder {
                 }
             }
             let left = across * mcu_width;
-            while out_column < self.out_width {
-                let source_x = out_column * self.width / self.out_width;
+            while self.out_column < self.out_width {
+                let source_x = self.out_column * self.width / self.out_width;
                 if source_x >= left + mcu_width {
                     break;
                 }
@@ -472,14 +493,32 @@ impl Decoder {
                     } else {
                         to_rgb565(value(0), NEUTRAL as i32, NEUTRAL as i32)
                     };
-                    picture()[row * SIZE + out_column] = pixel;
+                    picture()[row * SIZE + self.out_column] = pixel;
                 }
-                out_column += 1;
+                self.out_column += 1;
             }
         }
+        self.across = stop;
+        self.working_ms += echo_sdk::clock::now_ms().wrapping_sub(started);
+        if stop < self.mcus_across {
+            return false;
+        }
+        (self.across, self.out_column) = (0, 0);
         self.out_row = end_row;
         self.mcu_row += 1;
-        self.mcu_row * mcu_height >= self.height
+        let done = self.mcu_row * mcu_height >= self.height;
+        if done {
+            let ms = echo_sdk::clock::now_ms().wrapping_sub(self.started_ms);
+            // Titre long : la pochette couvre le début de la ligne.
+            let values = [self.steps, self.skipped, self.working_ms, ms];
+            crate::engine::trace::status("POCHETTE PAS SAUT DANS MS", &values);
+        }
+        done
+    }
+
+    /// Version `etapes` : un tour où la réserve de son était trop basse pour avancer.
+    pub fn note_skipped(&mut self) {
+        self.skipped += 1;
     }
 
     /// Taille de l'image réduite.
@@ -489,6 +528,12 @@ impl Decoder {
 }
 
 static mut DECODER: Option<Decoder> = None;
+/// À part du décodeur : à zéro au départ, il ne prend pas de place dans l'image.
+static mut BUFFER: [u8; BUFFER_BYTES] = [0; BUFFER_BYTES];
+
+fn buffer() -> &'static mut [u8; BUFFER_BYTES] {
+    unsafe { &mut *core::ptr::addr_of_mut!(BUFFER) }
+}
 
 /// Le décodeur occupe quelques kilo-octets : il vit à part, une seule fois.
 fn decoder() -> &'static mut Decoder {
@@ -496,7 +541,10 @@ fn decoder() -> &'static mut Decoder {
     slot.get_or_insert_with(|| Decoder {
         file: File::new(&Entry::EMPTY),
         end: 0,
-        buffer: [0; SECTOR],
+        steps: 0,
+        working_ms: 0,
+        skipped: 0,
+        started_ms: 0,
         at: 0,
         filled: 0,
         bits: 0,
@@ -518,5 +566,7 @@ fn decoder() -> &'static mut Decoder {
         mcus_across: 0,
         mcu_row: 0,
         out_row: 0,
+        across: 0,
+        out_column: 0,
     })
 }

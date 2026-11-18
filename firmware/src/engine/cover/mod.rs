@@ -12,7 +12,7 @@ use crate::engine::tags::reader::{Bytes, Reader};
 pub const SIZE: usize = 125;
 
 /// Mémoire libre au-dessus de la pile, voir `firmware/link.x`.
-const PICTURE_ADDRESS: usize = 0x0307_A000;
+const PICTURE_ADDRESS: usize = 0x0307_F000;
 
 const ID3_HEADER: usize = 10;
 const JPEG_START: [u8; 2] = [0xFF, 0xD8];

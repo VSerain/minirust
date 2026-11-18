@@ -122,8 +122,9 @@ comme une mémoire absente (sur le vrai lecteur, l'accès peut aussi fauter). La
 aucun, ni pour l'origine ni pour ce firmware, sur les deux modèles.
 
 L'origine occupe la SRAM système jusqu'à `0x0308D000` (environ 564 Ko) ; ce firmware jusqu'à
-`0x0307A000` plus la pochette au-dessus. Sa pile (`0x03070000–0x0307A000`) garde au moins
-8 Ko de marge pendant la lecture.
+`0x0307F000` plus la pochette au-dessus : 148 Ko de code depuis `0x03050000`, puis la pile
+(`0x03075000–0x0307F000`). Avant le 18/11/2026, le code avait 128 Ko et la pile commençait à
+`0x03070000`. La pile garde au moins 8 Ko de marge pendant la lecture.
 
 ### Secteur réservé au firmware Rust
 
@@ -262,6 +263,12 @@ intermédiaire `0x2000`, `0x3083` à 232 MHz). Gardé à `0x1041` à 232 MHz, la
 octets, paramètres de commande compris : image en double, teinte bleue jusqu'au redémarrage.
 Le VOP ne fait pas non plus attendre le cœur : avec le tampon d'écriture du cœur actif
 (`ACTLR.DISDEFWBUF` à 0), des pixels se perdaient déjà à 96 MHz.
+Le VOP garde aussi des pixels en attente : une commande envoyée juste après une image
+copiée d'une traite peut se perdre. Sur le vrai lecteur à 232 MHz, la fenêtre de la pochette
+(125 px) n'était pas prise et l'image partait dans celle de l'image d'avant (136 px) : en
+biais, bleutée, alors que l'image en mémoire était juste (18/11/2026). Espacer les pixels n'y
+changeait rien. On attend 4 µs avant la première commande qui suit des pixels [?] ; l'origine
+appelle une fonction par pixel et va moins vite. L'émulateur ne reproduit rien de tout ça.
 
 Séquence d'init relevée :
 
@@ -311,6 +318,13 @@ occupé, donc après la programmation de la mémoire (plusieurs ms sur la SD NAN
 250 ms permis par la norme SD). Une attente comptée en lectures de registre (2 millions)
 expirait à 232 MHz sur le vrai lecteur : toutes les écritures de la médiathèque échouaient.
 Il faut une attente en temps (500 ms). L'émulateur termine l'écriture tout de suite.
+
+Lecture : un CMD17 par secteur coûte ~1,3 ms par secteur sur le vrai lecteur. L'origine lit
+plusieurs secteurs par CMD18 (`BYTCNT` = n × 512) puis CMD12 (`0x414C`, bit 14 « stop
+abort »), comme `Host::read_blocks`. Après l'arrêt, des mots du secteur suivant peuvent rester
+dans la FIFO : vider la FIFO (`CTRL` bit 1) avant chaque lecture, sinon la lecture suivante
+rend ces mots en premier (pochette brouillée sur le vrai lecteur, invisible dans l'émulateur)
+[?, à confirmer].
 
 Contrôleur Synopsys standard. Points propres à ce firmware :
 
@@ -566,9 +580,11 @@ Dans la table d'init, l'origine attend 54 ms après chaque écriture de `0x0B000
 après `0x020000 = 0xA6` (ampli casque), et règle les DAC **avant** de lancer la PLL audio et
 l'I2S. Sans ces pauses, sur le vrai lecteur, le premier morceau après l'allumage grésillait.
 Suite de l'origine au premier morceau (MINIV400), après la table : PLL audio et I2S lancés,
-~67 ms d'horloge à vide, puis le port série (`0x05000A/B`), la fréquence (`0x01000B`) et un
-volume d'attente `0x69` ; GPIO2.14 (haute depuis le démarrage) passe à 0 ~58 ms, puis
-GPIO2.0 retombe et GPIO2.14 remonte, avant le volume voulu. GPIO2.14 ressemble à une
+~67 ms d'horloge à vide, puis arrêt de l'I2S (`XFER = 0`, reset CRU `0xC0`), le port série
+(`0x05000A/B`), la fréquence (`0x01000B`) et un volume d'attente `0x69` ; GPIO2.14 (haute
+depuis le démarrage) passe à 0, l'I2S reste arrêtée ~58 ms puis repart, GPIO2.0 retombe et
+GPIO2.14 remonte, avant le volume voulu. Sans l'arrêt-relance, le premier morceau
+grésillait encore parfois ; le suivant, qui relance l'horloge, était propre. GPIO2.14 ressemble à une
 sourdine de sortie [?]. Lancer le son avant l'horloge donnait un claquement et un premier
 morceau parfois abîmé sur le vrai lecteur (correction en cours d'essai).
 La balance passe par un volume différent sur chaque puce. Essai sur le vrai lecteur

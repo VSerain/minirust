@@ -25,7 +25,7 @@ const PLAYLISTS_LBA: u32 = GROUPS_LBA + 3 * MAX_GROUPS as u32;
 pub const MAX_PLAYLISTS: usize = 256;
 const _: () = assert!(PLAYLISTS_LBA + MAX_PLAYLISTS as u32 <= layout::PRIVATE_SECTORS);
 /// Changé quand le contenu de la base change de sens : l'ancienne est alors refaite.
-const MAGIC: &[u8; 4] = b"ELI2";
+const MAGIC: &[u8; 4] = b"ELI3";
 const ID_BYTES: usize = 2;
 const IDS_PER_SECTOR: usize = SECTOR / ID_BYTES;
 
@@ -85,6 +85,8 @@ pub struct Track {
     pub artist: Label,
     pub album: Label,
     pub genre: Label,
+    /// Disque × 1000 + piste, 0 si inconnu : l'ordre dans l'album.
+    pub number: u16,
 }
 
 fn store(sector: &mut [u8; SECTOR], at: usize, chars: usize, text: &Label) {
@@ -111,6 +113,7 @@ impl Track {
         s[0] = self.place.drive as u8;
         s[4..8].copy_from_slice(&self.place.folder.to_le_bytes());
         s[8..12].copy_from_slice(&self.place.offset.to_le_bytes());
+        s[12..14].copy_from_slice(&self.number.to_le_bytes());
         store(&mut s, NAME_AT, NAME_CHARS, &self.name);
         store(&mut s, ARTIST_AT, ARTIST_CHARS, &self.artist);
         store(&mut s, ALBUM_AT, ALBUM_CHARS, &self.album);
@@ -136,6 +139,7 @@ impl Track {
             artist: fetch(&s, ARTIST_AT, ARTIST_CHARS),
             album: fetch(&s, ALBUM_AT, ALBUM_CHARS),
             genre: fetch(&s, GENRE_AT, GENRE_CHARS),
+            number: u16::from_le_bytes([s[12], s[13]]),
         })
     }
 

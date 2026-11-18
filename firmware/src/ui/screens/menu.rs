@@ -127,6 +127,12 @@ fn draw_info(ctx: &mut Context) {
         None => label.push(b'-' as u16),
     }
     list::draw_row(&mut ctx.pack, Panel::Right, 4, label.as_slice(), color, RowState::Normal);
+    // Lectures refaites après une erreur signalée par le contrôleur (carte ou mémoire).
+    let mut label = Label::ascii(b"Erreurs lecture: ");
+    for c in text::number(echo_sdk::mmc::data_errors(), &mut digits) {
+        label.push(*c);
+    }
+    list::draw_row(&mut ctx.pack, Panel::Right, 5, label.as_slice(), color, RowState::Normal);
 }
 
 /// Aperçu de l'option dans le panneau droit, ou sa liste quand on y est entré.
@@ -179,15 +185,20 @@ fn draw(ctx: &mut Context, title: Text, items: &[Item], cursor: usize, right: &I
     background::draw(&mut ctx.pack, Image::ListBackground);
     ctx.draw_status(title.as_slice());
     let first = list::page_start(cursor);
-    for (row, index) in (first..items.len().min(first + VISIBLE_ROWS)).enumerate() {
-        let state = if index == cursor { RowState::Selected } else { RowState::Normal };
-        list::draw_empty(&mut ctx.pack, Panel::Left, row, state);
-        let icon = if index == cursor { items[index].icon } else { items[index].icon.unselected() };
-        let top = if core::ptr::eq(items, system_settings::ITEMS) { SYSTEM_ICON_TOP } else { ICON_TOP };
-        list::draw_image_at(&mut ctx.pack, Panel::Left, row, ICON_OFFSET, top, icon);
-        list::append(Panel::Left, row, LABEL_OFFSET, ctx.text(items[index].label).as_slice(), theme::row_text(index == cursor), LEFT_LABEL_WIDTH);
+    for index in first..items.len().min(first + VISIBLE_ROWS) {
+        draw_left_row(ctx, items, index, index == cursor);
     }
     draw_right(ctx, right, inside);
+}
+
+/// La ligne `index` du menu de gauche, dans sa page.
+fn draw_left_row(ctx: &mut Context, items: &[Item], index: usize, selected: bool) {
+    let row = index - list::page_start(index);
+    list::draw_empty(&mut ctx.pack, Panel::Left, row, if selected { RowState::Selected } else { RowState::Normal });
+    let icon = if selected { items[index].icon } else { items[index].icon.unselected() };
+    let top = if core::ptr::eq(items, system_settings::ITEMS) { SYSTEM_ICON_TOP } else { ICON_TOP };
+    list::draw_image_at(&mut ctx.pack, Panel::Left, row, ICON_OFFSET, top, icon);
+    list::append(Panel::Left, row, LABEL_OFFSET, ctx.text(items[index].label).as_slice(), theme::row_text(selected), LEFT_LABEL_WIDTH);
 }
 
 /// Montre tout de suite l'option visée, sans l'enregistrer. Seuls l'égaliseur et la
@@ -227,8 +238,15 @@ fn validate(ctx: &mut Context, entry: &Entry) -> bool {
 fn choose(ctx: &mut Context, items: &[Item], row: usize, item: &Item, count: usize, current: fn(&Settings, &Entry) -> usize, set: fn(&mut Settings, &Entry, usize)) -> bool {
     let entry = &item.entry;
     let mut cursor = current(&ctx.settings, entry);
+    // Seul le panneau droit change d'un pas à l'autre ; tout est redessiné au départ et
+    // après Lecture, qui peut ouvrir un autre écran ou changer de thème.
+    let mut fresh = true;
     loop {
-        draw(ctx, item.label, items, row, item, Some(cursor));
+        if core::mem::take(&mut fresh) {
+            draw(ctx, item.label, items, row, item, Some(cursor));
+        } else {
+            draw_right(ctx, item, Some(cursor));
+        }
         match ctx.wait_key() {
             Key::Minus => {
                 cursor = (cursor + 1) % count;
@@ -244,6 +262,7 @@ fn choose(ctx: &mut Context, items: &[Item], row: usize, item: &Item, count: usi
                 if matches!(entry, Entry::Choice(Choice::Equalizer, _)) && cursor == CUSTOM {
                     custom_eq::run(ctx);
                 }
+                fresh = true;
                 set(&mut ctx.settings, entry, cursor);
                 let connected = validate(ctx, entry);
                 // Allumer le Bluetooth ouvre la recherche ; en la quittant, l'origine revient
@@ -265,8 +284,8 @@ fn choose(ctx: &mut Context, items: &[Item], row: usize, item: &Item, count: usi
 }
 
 fn change_balance(ctx: &mut Context, items: &[Item], row: usize, item: &Item) {
+    draw(ctx, item.label, items, row, item, Some(0));
     loop {
-        draw(ctx, item.label, items, row, item, Some(0));
         let key = ctx.wait_key();
         let balance = &mut ctx.settings.balance;
         match key {
@@ -280,6 +299,7 @@ fn change_balance(ctx: &mut Context, items: &[Item], row: usize, item: &Item) {
             _ => continue,
         }
         ctx.player.apply_volume(&ctx.settings);
+        draw_right(ctx, item, Some(0));
     }
 }
 
@@ -300,8 +320,13 @@ fn set_value(settings: &mut Settings, entry: &Entry, value: usize) {
 /// Parcourt un sous-menu dans le panneau droit.
 fn browse_submenu(ctx: &mut Context, items: &[Item], row: usize, item: &Item, entries: &'static [Item]) {
     let mut cursor = 0;
+    let mut fresh = true;
     loop {
-        draw(ctx, item.label, items, row, item, Some(cursor));
+        if core::mem::take(&mut fresh) {
+            draw(ctx, item.label, items, row, item, Some(cursor));
+        } else {
+            draw_right(ctx, item, Some(cursor));
+        }
         match ctx.wait_key() {
             Key::Minus => cursor = (cursor + 1) % entries.len(),
             Key::Plus => cursor = (cursor + entries.len() - 1) % entries.len(),
@@ -309,6 +334,7 @@ fn browse_submenu(ctx: &mut Context, items: &[Item], row: usize, item: &Item, en
                 if open(ctx, item.label, items, row, &entries[cursor]) {
                     return;
                 }
+                fresh = true;
             }
             Key::Back => return,
             _ => {}
@@ -347,14 +373,29 @@ fn open(ctx: &mut Context, title: Text, items: &[Item], row: usize, item: &Item)
 /// Parcourt un menu, et sauvegarde les réglages en le quittant.
 pub fn run(ctx: &mut Context, title: Text, items: &'static [Item]) {
     let mut cursor = 0;
+    // Ligne choisie à l'écran ; `None` : tout est à redessiner. Dans la même page, deux
+    // lignes à gauche, et le panneau droit, qui montre l'entrée choisie.
+    let mut shown: Option<usize> = None;
     loop {
-        draw(ctx, title, items, cursor, &items[cursor], None);
+        match shown {
+            Some(previous) if list::same_page(previous, cursor) => {
+                if previous != cursor {
+                    draw_left_row(ctx, items, previous, false);
+                    draw_left_row(ctx, items, cursor, true);
+                    list::clear_panel(&mut ctx.pack, Panel::Right);
+                    draw_right(ctx, &items[cursor], None);
+                }
+            }
+            _ => draw(ctx, title, items, cursor, &items[cursor], None),
+        }
+        shown = Some(cursor);
         match ctx.wait_key() {
             Key::Minus => cursor = (cursor + 1) % items.len(),
             Key::Plus => cursor = (cursor + items.len() - 1) % items.len(),
             Key::Play => {
                 // Après Retour maintenu, `wait_key` rend Retour jusqu'à l'accueil.
                 open(ctx, title, items, cursor, &items[cursor]);
+                shown = None;
             }
             Key::Back => {
                 ctx.settings.save();

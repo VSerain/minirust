@@ -47,7 +47,7 @@ fn draw(ctx: &mut Context, title: Text, shown: u8) {
     if swapped {
         ctx.pack.draw(Image::VolumeLabel, LABEL_X, LABEL_Y);
     }
-    volume_gauge::draw_ticks(&mut ctx.pack, shown, swapped);
+    volume_gauge::draw_ticks(&mut ctx.pack, None, shown, swapped);
     volume_gauge::draw_value(&mut ctx.pack, shown);
 }
 
@@ -69,11 +69,12 @@ pub fn step_blind(ctx: &mut Context, plus_key: bool) {
 }
 
 fn change(ctx: &mut Context, plus_key: bool) {
+    let before = ctx.settings.volume;
     let volume = step(ctx, plus_key);
     let swapped = swapped(ctx);
     status_bar::draw_volume(&mut ctx.pack, volume);
     draw_reel(ctx, volume);
-    volume_gauge::draw_ticks(&mut ctx.pack, volume, swapped);
+    volume_gauge::draw_ticks(&mut ctx.pack, Some(before), volume, swapped);
     volume_gauge::draw_value(&mut ctx.pack, volume);
 }
 
@@ -110,6 +111,7 @@ pub fn run_limit(ctx: &mut Context, title: Text) {
     let mut limit = ctx.settings.volume_limit();
     draw(ctx, title, limit);
     loop {
+        let before = limit;
         match ctx.key() {
             Some(Key::Plus) => limit = (limit + 1).min(MAX_VOLUME),
             Some(Key::Minus) => limit = limit.saturating_sub(1),
@@ -118,7 +120,7 @@ pub fn run_limit(ctx: &mut Context, title: Text) {
         }
         let swapped = swapped(ctx);
         draw_reel(ctx, limit);
-        volume_gauge::draw_ticks(&mut ctx.pack, limit, swapped);
+        volume_gauge::draw_ticks(&mut ctx.pack, Some(before), limit, swapped);
         volume_gauge::draw_value(&mut ctx.pack, limit);
     }
     ctx.settings.set_volume_limit(limit);

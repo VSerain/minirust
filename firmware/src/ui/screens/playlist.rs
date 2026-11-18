@@ -62,18 +62,22 @@ fn title(ctx: &mut Context, track: TrackRef) -> Label {
 /// Panneau droit : « Aléatoire », puis un titre par ligne.
 fn draw_rows(ctx: &mut Context, count: usize, cursor: usize) {
     let first = list::page_start(cursor);
-    for row in 0..VISIBLE_ROWS {
-        let index = first + row;
-        let selected = index == cursor;
-        list::draw_empty(&mut ctx.pack, Panel::Right, row, if selected { RowState::Selected } else { RowState::Normal });
-        let label = match index {
-            0 => ctx.text(SHUFFLE),
-            _ if index <= count => title(ctx, tracks()[index - 1]),
-            _ => continue,
-        };
-        list::draw_image_at(&mut ctx.pack, Panel::Right, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
-        list::append(Panel::Right, row, LABEL_OFFSET, label.as_slice(), theme::row_text(selected), LABEL_WIDTH);
+    for index in first..first + VISIBLE_ROWS {
+        draw_row(ctx, count, index, index == cursor);
     }
+}
+
+/// La ligne `index` de la liste, dans sa page.
+fn draw_row(ctx: &mut Context, count: usize, index: usize, selected: bool) {
+    let row = index - list::page_start(index);
+    list::draw_empty(&mut ctx.pack, Panel::Right, row, if selected { RowState::Selected } else { RowState::Normal });
+    let label = match index {
+        0 => ctx.text(SHUFFLE),
+        _ if index <= count => title(ctx, tracks()[index - 1]),
+        _ => return,
+    };
+    list::draw_image_at(&mut ctx.pack, Panel::Right, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
+    list::append(Panel::Right, row, LABEL_OFFSET, label.as_slice(), theme::row_text(selected), LABEL_WIDTH);
 }
 
 /// Mélange les morceaux chargés, pour « Aléatoire ».
@@ -91,8 +95,19 @@ pub fn run(ctx: &mut Context, place: TrackRef, frame: impl Fn(&mut Context)) -> 
     let mut cursor = 0;
     let rows = count + 1;
     frame(ctx);
+    // Ligne choisie à l'écran ; `None` : le panneau entier est à redessiner.
+    let mut shown: Option<usize> = None;
     loop {
-        draw_rows(ctx, count, cursor);
+        match shown {
+            Some(previous) if list::same_page(previous, cursor) => {
+                if previous != cursor {
+                    draw_row(ctx, count, previous, false);
+                    draw_row(ctx, count, cursor, true);
+                }
+            }
+            _ => draw_rows(ctx, count, cursor),
+        }
+        shown = Some(cursor);
         match ctx.wait_key() {
             Key::Minus => cursor = (cursor + 1) % rows,
             Key::Plus => cursor = (cursor + rows - 1) % rows,
@@ -116,6 +131,7 @@ pub fn run(ctx: &mut Context, place: TrackRef, frame: impl Fn(&mut Context)) -> 
                 // Après « Aléatoire », la liste reprend son ordre.
                 count = load(ctx, place);
                 frame(ctx);
+                shown = None;
             }
             _ => {}
         }

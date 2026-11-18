@@ -74,6 +74,14 @@ impl Source {
         }
     }
 
+    /// Vrai si la source ne doit pas attendre : voir `StockCodec::needs_core0`.
+    fn urgent(&self, sink: &Sink) -> bool {
+        match self {
+            Source::Wav(source) => source.busy(sink),
+            Source::Codec(source) => source.needs_core0(sink),
+        }
+    }
+
     fn stop(&self) {
         if let Source::Codec(source) = self {
             source.stop();
@@ -154,8 +162,10 @@ impl Stream {
     /// Version `etapes` : toutes les deux secondes environ, « J C A % E G » : trames jouées
     /// depuis le relevé précédent, coupures depuis le début, trames d'avance dans l'anneau,
     /// pour cent du temps passé à remplir, durée réelle de la fenêtre (ms) et plus long écart
-    /// entre deux passages de la boucle principale (ms) ; « T L M » : durée moyenne d'un
-    /// décodage (ms), demandes de fichier et leur durée moyenne (ms). Si tout va bien, J vaut
+    /// entre deux passages de la boucle principale depuis le début du morceau (ms) : il se lit
+    /// encore au repos, après un défilement qui recouvrait la ligne ; « T L M » : durée moyenne d'un
+    /// décodage (ms), demandes de fichier et leur durée moyenne (ms), puis « D » : décodages
+    /// faits depuis le relevé précédent (J / D = trames rendues par décodage). Si tout va bien, J vaut
     /// la fréquence d'échantillonnage fois E / 1000.
     fn report(&mut self) {
         let now = clock::now_ms();
@@ -169,9 +179,8 @@ impl Stream {
         let [decodes, decode_ms, reads, read_ms] = crate::engine::codecs::stock::take_timings();
         self.reports += 1;
         let show = trace::status;
-        let _ = decodes;
         show(
-            "JCA%EG TLM",
+            "JCA%EG TLMD",
             &[
                 played.wrapping_sub(self.report_played),
                 health::underruns(),
@@ -182,9 +191,9 @@ impl Stream {
                 decode_ms,
                 reads,
                 read_ms,
+                decodes,
             ],
         );
-        self.longest_gap_ms = 0;
         self.report_dma = dma;
         self.report_mailbox = mailbox;
         self.report_at = now;
@@ -228,6 +237,17 @@ impl Stream {
     /// et la fin d'un bloc de son réveillent le processeur.
     pub fn busy(&self) -> bool {
         self.source.busy(&self.sink)
+    }
+
+    /// Vrai si `pump` doit passer tout de suite : une tâche plus longue rend alors la main.
+    pub fn urgent(&self) -> bool {
+        self.source.urgent(&self.sink)
+    }
+
+    /// Vrai si la réserve de son atteint un quart (~90 ms) : la pochette peut avancer d'un pas.
+    /// À moitié, elle n'avançait jamais sur le vrai lecteur, où la réserve plafonne vers là.
+    pub fn comfortable(&self) -> bool {
+        self.sink.ring.len() * 4 >= self.sink.ring.capacity()
     }
 
     /// Note la réserve d'avance, et une coupure si l'anneau s'est vidé en pleine lecture.

@@ -87,6 +87,16 @@ fn draw_files(ctx: &mut Context, location: &Location, folder: &Folder, cursor: u
     }
 }
 
+/// Déplace la sélection : deux lignes dans la même page, la page entière sinon.
+fn step(ctx: &mut Context, location: &Location, folder: &Folder, previous: usize, cursor: usize) {
+    if !list::same_page(previous, cursor) {
+        return draw_files(ctx, location, folder, cursor);
+    }
+    let first = list::page_start(cursor);
+    draw_row(ctx, location, folder, previous - first, previous, cursor);
+    draw_row(ctx, location, folder, cursor - first, cursor, cursor);
+}
+
 fn redraw(ctx: &mut Context, location: &Location, folder: &Folder, cursor: usize) {
     drive_select::draw_frame(ctx, drive_select::drive_name(location.drive), location.drive);
     draw_files(ctx, location, folder, cursor);
@@ -111,12 +121,14 @@ pub fn run(ctx: &mut Context, mut location: Location) -> Flow {
         let mut name = selected_name(ctx, &location, &folder, cursor);
         match wait_key(ctx, &mut name) {
             Key::Minus if count > 0 => {
+                let previous = cursor;
                 cursor = (cursor + 1) % count;
-                draw_files(ctx, &location, &folder, cursor);
+                step(ctx, &location, &folder, previous, cursor);
             }
             Key::Plus if count > 0 => {
+                let previous = cursor;
                 cursor = (cursor + count - 1) % count;
-                draw_files(ctx, &location, &folder, cursor);
+                step(ctx, &location, &folder, previous, cursor);
             }
             Key::Play => match folder.kind(cursor) {
                 Some(Kind::Directory) => {

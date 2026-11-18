@@ -32,6 +32,9 @@ const PLL_RUNNING: u32 = 0x14;
 const PLL_LOAD: u32 = 4;
 const PLL_SETTLE_MS: u32 = 5;
 const CRU_I2S: u32 = 0x4018_0020;
+/// Reset de l'I2S dans le CRU (écriture masquée, bit 4), relevé sur l'origine.
+const I2S_RESET: u32 = 0x4018_00C0;
+const I2S_RESET_ON: u32 = 0x0010_0010;
 const CRU_DIVIDER_5: u32 = 0x007F_0004;
 
 /// Canal et handshake du DMA vers l'I2S, ceux de l'origine.
@@ -126,6 +129,14 @@ pub fn start(rate: Rate) {
     reg::write(FIFO_LEVELS, FIFO_LEVELS_VALUE);
     reg::write(DMACR, DMA_TX);
     reg::write(XFER, START_TX);
+}
+
+/// Arrête l'I2S et met son bloc en reset, la PLL audio restant en marche : ce que fait
+/// l'origine après ~67 ms d'horloge à vide, à la mise en route des DAC, avant de relancer
+/// l'I2S pour le premier morceau (`start`).
+pub fn pause_clock() {
+    reg::write(XFER, 0);
+    reg::write(I2S_RESET, I2S_RESET_ON);
 }
 
 /// Lance la lecture d'un tampon (deux mots par trame stéréo). Revient tout de suite, le DMA travaille seul.

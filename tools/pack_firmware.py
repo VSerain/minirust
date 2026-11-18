@@ -204,7 +204,12 @@ code += bytes(-len(code) % 16)
 # in a stock image at this place.
 first = 0x297CC
 assert first >= 0x200 + len(code), 'code trop gros pour sa place'
+# Si la boot ROM range toute l'image en SRAM avant de copier les modules, le code (stocké
+# à 0x030795CC) doit tenir avant la fin de la SRAM (0x030A0000) : on ne le sait pas, on reste
+# en deçà.
+SRAM_END = 0x030A0000
 data += bytes(-len(data) % 16)
+assert LOAD_BASE + first - 0x200 + len(code) + len(data) <= SRAM_END, 'image trop grosse pour la SRAM'
 bss += -bss % 16
 code_load = LOAD_BASE + first - 0x200
 data_load = code_load + len(code)

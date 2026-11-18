@@ -72,8 +72,9 @@ const SEEK_CURSOR: u32 = 8;
 const ORIGIN_START: u32 = 0;
 const ORIGIN_CURRENT: u32 = 1;
 
-/// Secteurs lus à chaque passage, pour garder la main sur les touches et l'audio.
-const SECTORS_PER_PUMP: usize = 8;
+/// Secteurs lus à chaque passage, pour garder la main sur les touches et l'audio. Lus d'une
+/// seule commande quand ils se suivent (`Host::read_blocks`).
+const SECTORS_PER_PUMP: usize = 16;
 /// Silence à attendre sur le canal fichier avant `DECODE`, en millisecondes. Le canal n'a
 /// qu'un emplacement, et le décodeur n'attend pas qu'il soit libre : `DECODE` envoyé pendant
 /// une lecture anticipée lui ferait enchaîner des demandes qui s'écrasent. Compté en temps
@@ -99,6 +100,9 @@ pub fn take_timings() -> [u32; 4] {
     [decodes, decode_ms / decodes.max(1), reads, read_ms / reads.max(1)]
 }
 const FRAMES_PER_PUMP: usize = 128;
+/// Place à garder libre dans l'anneau pour lancer un décodage sans attendre un tic : un
+/// huitième, 2048 trames, plus que n'en rend un décodage MP3 (1152).
+const ROOM_FOR_DECODE: usize = 8;
 const START_TRIES: u32 = 40_000_000;
 /// Délai laissé au cœur 1 pour annoncer qu'il est prêt : il le fait en quelques ms.
 const READY_WAIT_MS: u32 = 2000;
@@ -321,12 +325,14 @@ impl StockCodec {
             }
         }
         let Some(transfer) = &mut self.transfer else { return };
-        for _ in 0..SECTORS_PER_PUMP {
-            let wanted = transfer.left.min(SECTOR as u32) as usize;
+        let mut budget = SECTORS_PER_PUMP * SECTOR;
+        while budget > 0 {
+            let wanted = (transfer.left as usize).min(budget);
             let target = (transfer.target + transfer.done) as *mut u8;
             let count = if wanted == 0 { 0 } else { self.file.read(transfer.cursor, volume, target, wanted) };
             transfer.done += count as u32;
             transfer.left -= count as u32;
+            budget = budget.saturating_sub(count.max(SECTOR));
             if count == 0 || transfer.left == 0 {
                 set_word(transfer.request + REQUEST_LENGTH, self.file.position(transfer.cursor));
                 mailbox::send(CHANNEL_FILE, READ_DONE, transfer.done);
@@ -442,12 +448,30 @@ impl StockCodec {
 
     /// Vrai si `pump` a quelque chose à faire sans attendre le décodeur ni la sortie.
     pub fn busy(&self, sink: &Sink) -> bool {
-        // L'attente avant `DECODE` n'occupe pas quand il y a de l'avance : le cœur 0 peut
-        // dormir jusqu'au prochain message ou tic d'horloge. Sans avance, elle n'a pas lieu.
+        // L'attente avant `DECODE` (2 ms) occupe tant que l'anneau a de la place : dormir
+        // jusqu'au tic suivant (10 ms) à chaque trame laissait, sur le vrai lecteur, l'anneau à
+        // moitié vide (~185 ms d'avance), et le défilement d'une liste coupait le son. Anneau
+        // presque plein, le cœur 0 peut dormir.
         self.transfer.is_some()
             || self.seek_to.is_some()
             || (self.waiting.is_some() && sink.free_frames() != 0)
-            || (self.decode_at.is_some() && sink.free_frames() > sink.capacity_frames() / 2)
+            || (self.decode_at.is_some() && sink.free_frames() > sink.capacity_frames() / ROOM_FOR_DECODE)
+    }
+
+    /// Vrai si le cœur 1 attend le cœur 0 : une demande ou un résultat dans la mailbox, un
+    /// fichier à servir, du son à reprendre, ou un décodage à relancer. Une tâche du cœur 0
+    /// (la pochette) s'arrête alors : pendant ce temps, le cœur 1 ne décode rien.
+    pub fn needs_core0(&self, sink: &Sink) -> bool {
+        let room = sink.free_frames() > sink.capacity_frames() / ROOM_FOR_DECODE;
+        let decode_due = match self.decode_at {
+            Some(at) => sink.free_frames() > sink.capacity_frames() / 2 || clock::now_ms().wrapping_sub(at) as i32 >= 0,
+            None => false,
+        };
+        mailbox::status_to_core0() != 0
+            || self.transfer.is_some()
+            || self.seek_to.is_some()
+            || (self.waiting.is_some() && sink.free_frames() != 0)
+            || (decode_due && room)
     }
 
     pub fn finished(&self) -> bool {

@@ -18,6 +18,10 @@ fn field_of(key: &[u8]) -> Option<Field> {
         Some(Field::Album)
     } else if same(b"Genre") {
         Some(Field::Genre)
+    } else if same(b"Track") {
+        Some(Field::Track)
+    } else if same(b"Disc") {
+        Some(Field::Disc)
     } else {
         None
     }

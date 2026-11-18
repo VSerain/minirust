@@ -317,6 +317,15 @@ impl Volume {
         ok
     }
 
+    /// Lit plusieurs secteurs consécutifs d'une seule commande.
+    pub(super) fn read_sectors(&self, lba: u32, out: &mut [u8]) -> bool {
+        let ok = self.host.read_blocks(lba, out).is_ok();
+        if !ok {
+            crate::engine::trace::status("FICHIER: LECTURE EN ECHEC, LBA", &[lba]);
+        }
+        ok
+    }
+
     /// Appelle `found` pour chaque entrée d'un dossier à partir de l'octet `start`, avec le
     /// nom long s'il existe. Quand `found` renvoie faux, s'arrête et renvoie la position
     /// de la suite ; `None` signifie que le dossier est fini.

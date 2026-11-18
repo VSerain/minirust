@@ -38,8 +38,20 @@ const CMD_LONG: u32 = 1 << 7;
 const INT_DONE: u32 = 1 << 2;
 const INT_DATA_OVER: u32 = 1 << 3;
 const INT_RESPONSE_TIMEOUT: u32 = 1 << 8;
+/// Erreurs d'un transfert de données : CRC, délai, FIFO, bits de début et de fin.
+const DATA_ERRORS: u32 = 1 << 7 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 13 | 1 << 15;
+/// Lectures tentées avant d'abandonner, quand le contrôleur signale une erreur de données.
+const READ_TRIES: u32 = 3;
+/// Lectures refaites depuis l'allumage après une erreur de données.
+static DATA_ERROR_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Erreurs de données vues depuis l'allumage (chacune suivie d'une nouvelle lecture).
+pub fn data_errors() -> u32 {
+    DATA_ERROR_COUNT.load(core::sync::atomic::Ordering::Relaxed)
+}
 const ALL: u32 = 0xFFFF_FFFF;
 const RESET_ALL: u32 = 0x7;
+const FIFO_RESET: u32 = 1 << 1;
 const FIFO_COUNT_SHIFT: u32 = 17;
 const FIFO_COUNT_MASK: u32 = 0x1FFF;
 const POLL_LIMIT: u32 = 2_000_000;
@@ -49,6 +61,8 @@ const CARD_RCA: u32 = 2 << 16;
 const SD_INTERFACE_CHECK: u32 = 0x1AA;
 const SD_OCR_HIGH_CAPACITY: u32 = 0x40FF_8000;
 const CMD_WRITE: u32 = 1 << 10;
+/// Commande d'arrêt d'un transfert en cours (CMD12), comme l'origine.
+const CMD_STOP_ABORT: u32 = 1 << 14;
 const SD_INIT_TRIES: u32 = 1000;
 /// Valeurs relevées sur le firmware d'origine.
 const FIFO_THRESHOLDS: u32 = 0x300F_0010;
@@ -119,6 +133,8 @@ pub const SECTOR: usize = 512;
 pub enum Error {
     NoResponse,
     Timeout,
+    /// Données reçues avec une erreur (CRC, bits de début ou de fin, FIFO).
+    Corrupted,
 }
 
 /// Dernière commande refusée : numéro et nature, pour l'écran de démarrage. Sur un vrai
@@ -370,26 +386,74 @@ impl Host {
         }
     }
 
+    /// Vide la FIFO avant un transfert. Après CMD18, la carte a pu envoyer le début du
+    /// secteur suivant avant l'arrêt (CMD12) : ces mots restaient dans la FIFO et la lecture
+    /// d'après les rendait en premier. Sur le vrai lecteur, la pochette lue juste après la
+    /// musique sortait brouillée ; l'émulateur n'envoie jamais un mot de trop.
+    fn reset_fifo(&self) {
+        let b = self.base;
+        reg::write(b + CTRL, reg::read(b + CTRL) | FIFO_RESET);
+        wait_for(|| reg::read(b + CTRL) & FIFO_RESET == 0);
+    }
+
+    /// Lit `out.len() / SECTOR` secteurs consécutifs d'une seule commande (CMD18, puis CMD12),
+    /// comme l'origine pendant la lecture. Un CMD17 par secteur coûtait ~1,3 ms par secteur sur
+    /// le vrai lecteur : 85 ms pour une demande du décodeur, et le son se hachait.
+    pub fn read_blocks(&self, lba: u32, out: &mut [u8]) -> Result<(), Error> {
+        self.retry(|| self.read_once(18, lba, out))
+    }
+
     /// Lit un secteur de 512 octets.
     pub fn read(&self, lba: u32, out: &mut [u8; SECTOR]) -> Result<(), Error> {
+        self.retry(|| self.read_once(17, lba, out))
+    }
+
+    /// Refait une lecture que le contrôleur a signalée fausse. Le pilote acceptait tout : sur
+    /// le vrai lecteur, une pochette lue sur la carte sortait brouillée.
+    fn retry(&self, mut read: impl FnMut() -> Result<(), Error>) -> Result<(), Error> {
+        let mut result = Err(Error::Timeout);
+        for _ in 0..READ_TRIES {
+            result = read();
+            if result != Err(Error::Corrupted) {
+                break;
+            }
+            DATA_ERROR_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        result
+    }
+
+    /// Une lecture : CMD17 pour un secteur, CMD18 (puis CMD12) pour plusieurs.
+    fn read_once(&self, index: u32, lba: u32, out: &mut [u8]) -> Result<(), Error> {
         let b = self.base;
+        let bytes = out.len() / SECTOR * SECTOR;
+        self.reset_fifo();
         reg::write(b + BLKSIZ, SECTOR as u32);
-        reg::write(b + BYTCNT, SECTOR as u32);
-        self.command(17, self.address(lba), CMD_RESPONSE | CMD_DATA)?;
+        reg::write(b + BYTCNT, bytes as u32);
+        self.command(index, self.address(lba), CMD_RESPONSE | CMD_DATA)?;
         let mut done = 0;
-        for _ in 0..POLL_LIMIT {
+        let mut idle = 0;
+        while done < bytes && idle <= POLL_LIMIT {
             let waiting = reg::read(b + STATUS) >> FIFO_COUNT_SHIFT & FIFO_COUNT_MASK;
+            idle = if waiting == 0 { idle + 1 } else { 0 };
             for _ in 0..waiting {
                 let w = reg::read(b + FIFO);
-                if done < SECTOR {
+                if done < bytes {
                     out[done..done + 4].copy_from_slice(&w.to_le_bytes());
                     done += 4;
                 }
             }
-            if done == SECTOR {
-                return Ok(());
-            }
         }
-        Err(Error::Timeout)
+        wait_for(|| reg::read(b + RINTSTS) & (INT_DATA_OVER | DATA_ERRORS) != 0);
+        let errors = reg::read(b + RINTSTS) & DATA_ERRORS;
+        if index == 18 {
+            self.command(12, 0, CMD_RESPONSE | CMD_CHECK_CRC | CMD_STOP_ABORT)?;
+        }
+        if done < bytes {
+            return Err(note_failure(index, Error::Timeout));
+        }
+        if errors != 0 {
+            return Err(Error::Corrupted);
+        }
+        Ok(())
     }
 }

@@ -45,6 +45,15 @@ fn read_item(reader: &mut Reader, start: u32, end: u32, field: Field, tags: &mut
     text::utf8(&value[..count], tags.field(field));
 }
 
+/// Piste ou disque : deux octets nuls, puis le numéro sur 16 bits.
+fn read_number(reader: &mut Reader, start: u32, end: u32, field: Field, tags: &mut Tags) {
+    let Some((content, _)) = find(reader, start, end, b"data") else { return };
+    reader.seek(content - BOX_HEADER + DATA_HEADER);
+    if let Some(value) = reader.array::<4>() {
+        tags.set_number(field, u16::from_be_bytes([value[2], value[3]]) as u32);
+    }
+}
+
 pub fn read(reader: &mut Reader, tags: &mut Tags) {
     let size = reader.size();
     let Some((start, end)) = find(reader, 0, size, b"moov") else { return };
@@ -54,6 +63,11 @@ pub fn read(reader: &mut Reader, tags: &mut Tags) {
     for (name, field) in FIELDS {
         if let Some((item, item_end)) = find(reader, start, end, &name) {
             read_item(reader, item, item_end, field, tags);
+        }
+    }
+    for (name, field) in [(b"trkn", Field::Track), (b"disk", Field::Disc)] {
+        if let Some((item, item_end)) = find(reader, start, end, name) {
+            read_number(reader, item, item_end, field, tags);
         }
     }
 }

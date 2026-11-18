@@ -14,20 +14,23 @@ use core::cmp::Ordering;
 
 const MAX_DEPTH: usize = 16;
 const ENTRIES_PER_READ: usize = 8;
-const KEY_CHARS: usize = 12;
+const KEY_CHARS: usize = 10;
+/// Artistes au plus dans un même champ, « Waxx, Pomme feat. Jain ».
+const MAX_PARTS: u16 = 8;
 const FNV_START: u32 = 0x811C_9DC5;
 const FNV_PRIME: u32 = 0x0100_0193;
 
-/// Ce qu'on trie : un numéro de morceau, le début de sa clé, l'empreinte de la clé entière
-/// et un rang de départage. Tout tient en mémoire : sur le vrai lecteur, relire les deux
+/// Ce qu'on trie : un numéro de morceau, lequel de ses artistes (`part`, pour le classement
+/// par artiste), le début de sa clé, l'empreinte de la clé entière et un rang de départage. Tout tient en mémoire : sur le vrai lecteur, relire les deux
 /// morceaux à chaque égalité (même artiste, même album) figeait l'actualisation de longues
 /// minutes sur une carte de quelques milliers de morceaux.
 #[derive(Clone, Copy)]
 struct Key {
     id: u16,
-    /// Rang du morceau dans le classement précédent : par nom pour l'album, par album
-    /// (puis nom) pour l'artiste et le genre. Pour le nom : l'ordre de la carte.
-    tie: u16,
+    part: u16,
+    /// Départage : pour l'album, le numéro de piste puis le rang par nom ; pour l'artiste et
+    /// le genre, le rang par album. Pour le nom : l'ordre de la carte.
+    tie: u32,
     hash: u32,
     chars: [u16; KEY_CHARS],
 }
@@ -65,7 +68,7 @@ fn add_track(volume: &mut Volume, drive: Drive, folder: u32, entry: &Entry, coun
     let place = TrackRef { drive, folder, offset: entry.offset };
     // Le titre des tags, ou à défaut le nom du fichier sans extension : « Truc » plutôt que
     // « 01-Truc ». L'origine montre le nom du fichier ; choix voulu.
-    Track { place, name: tags.title, artist: tags.artist, album: tags.album, genre: tags.genre }.write(*count);
+    Track { place, name: tags.title, artist: tags.artist, album: tags.album, genre: tags.genre, number: tags.number }.write(*count);
     *count += 1;
 }
 
@@ -138,13 +141,77 @@ fn compare_text(a: &[u16], b: &[u16]) -> Ordering {
     a.iter().map(|c| fold(*c)).cmp(b.iter().map(|c| fold(*c)))
 }
 
-fn key_of(id: usize, text: &Label, tie: u16) -> Key {
+fn key_of(id: usize, part: u16, text: &Label, tie: u32) -> Key {
     let mut chars = [0; KEY_CHARS];
     for (slot, c) in chars.iter_mut().zip(text.as_slice()) {
         *slot = fold(*c);
     }
     let hash = text.as_slice().iter().fold(FNV_START, |h, c| (h ^ fold(*c) as u32).wrapping_mul(FNV_PRIME));
-    Key { id: id as u16, tie, hash, chars }
+    Key { id: id as u16, part, tie, hash, chars }
+}
+
+/// Valeur d'un morceau dans un classement. Pour l'artiste, le `part`-ième nom du champ :
+/// « Waxx, Pomme » compte pour Waxx et pour Pomme, et chacun a ses albums. Vide s'il n'y en
+/// a pas autant.
+fn group_text(track: &Track, order: Order, part: u16) -> Label {
+    if order != Order::Artist {
+        return *track.group_of(order);
+    }
+    let mut found = Label::EMPTY;
+    let mut index = 0;
+    split_artists(track.artist.as_slice(), |name| {
+        if index == part {
+            for c in name {
+                found.push(*c);
+            }
+        }
+        index += 1;
+    });
+    found
+}
+
+/// Mots qui annoncent un autre artiste, précédés d'une espace : « Waxx feat. Pomme ».
+const JOINING_WORDS: [&[u8]; 4] = [b"feat.", b"featuring", b"feat", b"ft."];
+
+/// Appelle `found` pour chaque artiste d'un champ, séparés par une virgule, un
+/// point-virgule, ou « feat. », « ft. », « featuring ». Parenthèses et espaces autour sont
+/// retirées. Ni « & » ni la barre oblique : « Simon & Garfunkel » et « AC/DC » restent un
+/// seul groupe.
+fn split_artists(text: &[u16], mut found: impl FnMut(&[u16])) {
+    let mut start = 0;
+    let mut at = 0;
+    let emit = |from: usize, to: usize, found: &mut dyn FnMut(&[u16])| {
+        let trim = |c: &u16| matches!(*c, 0x20 | 0x28 | 0x29);
+        let piece = &text[from..to];
+        let first = piece.iter().position(|c| !trim(c)).unwrap_or(piece.len());
+        let last = piece.iter().rposition(|c| !trim(c)).map_or(first, |p| p + 1);
+        if first < last {
+            found(&piece[first..last]);
+        }
+    };
+    while at < text.len() {
+        let c = text[at];
+        let word = if at > 0 && matches!(text[at - 1], 0x20 | 0x28) {
+            JOINING_WORDS.iter().find(|w| {
+                let end = at + w.len();
+                end <= text.len() && text[at..end].iter().zip(w.iter()).all(|(c, b)| fold(*c) == *b as u16) && (end == text.len() || matches!(text[end], 0x20 | 0x2E))
+            })
+        } else {
+            None
+        };
+        let skip = match (c, word) {
+            (_, Some(w)) => w.len(),
+            (0x2C | 0x3B, _) => 1,
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        emit(start, at, &mut found);
+        at += skip;
+        start = at;
+    }
+    emit(start, text.len(), &mut found);
 }
 
 /// Compare deux morceaux dans un classement : la valeur du groupe, puis le rang de
@@ -157,7 +224,7 @@ fn compare(order: Order, a: &Key, b: &Key) -> Ordering {
     }
     if a.hash != b.hash {
         if let (Some(first), Some(second)) = (Track::read(a.id as usize), Track::read(b.id as usize)) {
-            let by_text = compare_text(first.group_of(order).as_slice(), second.group_of(order).as_slice());
+            let by_text = compare_text(group_text(&first, order, a.part).as_slice(), group_text(&second, order, b.part).as_slice());
             if by_text != Ordering::Equal {
                 return by_text;
             }
@@ -170,13 +237,30 @@ fn compare(order: Order, a: &Key, b: &Key) -> Ordering {
 /// À appeler dans l'ordre nom, album, puis artiste et genre : chacun départage avec les
 /// rangs laissés par le précédent.
 fn classify(order: Order, count: usize, progress: &mut impl FnMut()) -> usize {
-    let keys = &mut keys()[..count];
-    for (id, key) in keys.iter_mut().enumerate() {
-        progress();
-        let Some(track) = Track::read(id) else { continue };
-        let tie = if order == Order::Name { id as u16 } else { ranks()[id] };
-        *key = key_of(id, track.group_of(order), tie);
+    // Chaque artiste d'un morceau y a sa ligne : d'abord le premier de chaque morceau, puis
+    // les autres tant qu'il reste de la place.
+    let mut used = 0;
+    for part in 0..if order == Order::Artist { MAX_PARTS } else { 1 } {
+        for id in 0..count {
+            progress();
+            if used == MAX_TRACKS {
+                break;
+            }
+            let Some(track) = Track::read(id) else { continue };
+            let text = group_text(&track, order, part);
+            if part > 0 && text.is_empty() {
+                continue;
+            }
+            let tie = match order {
+                Order::Name => id as u32,
+                Order::Album => (track.number as u32) << 16 | ranks()[id] as u32,
+                _ => ranks()[id] as u32,
+            };
+            keys()[used] = key_of(id, part, &text, tie);
+            used += 1;
+        }
     }
+    let keys = &mut keys()[..used];
     keys.sort_unstable_by(|a, b| {
         progress();
         compare(order, a, b)
@@ -195,8 +279,8 @@ fn classify(order: Order, count: usize, progress: &mut impl FnMut()) -> usize {
     for (position, key) in keys.iter().enumerate() {
         progress();
         let Some(track) = Track::read(key.id as usize) else { continue };
-        let name = *track.group_of(order);
-        if position == 0 || name.as_slice() != current.name.as_slice() {
+        let name = group_text(&track, order, key.part);
+        if position == 0 || compare_text(name.as_slice(), current.name.as_slice()) != Ordering::Equal {
             if position != 0 && groups < MAX_GROUPS {
                 current.write(order, groups);
                 groups += 1;
@@ -205,7 +289,7 @@ fn classify(order: Order, count: usize, progress: &mut impl FnMut()) -> usize {
         }
         current.count += 1;
     }
-    if count != 0 && groups < MAX_GROUPS {
+    if used != 0 && groups < MAX_GROUPS {
         current.write(order, groups);
         groups += 1;
     }

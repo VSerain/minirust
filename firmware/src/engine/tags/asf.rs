@@ -25,6 +25,8 @@ fn read_string(reader: &mut Reader, length: u32, field: Field, tags: &mut Tags) 
     reader.skip(length - count as u32);
 }
 
+const ASF_DWORD: u32 = 3;
+
 /// Titre et auteur : cinq longueurs, puis les chaînes dans le même ordre.
 fn read_description(reader: &mut Reader, tags: &mut Tags) {
     let Some(lengths) = reader.array::<10>() else { return };
@@ -52,6 +54,16 @@ fn read_extended(reader: &mut Reader, tags: &mut Tags) {
             read_string(reader, length, Field::Album, tags);
         } else if is_name(&name[..got], b"WM/Genre") {
             read_string(reader, length, Field::Genre, tags);
+        } else if is_name(&name[..got], b"WM/TrackNumber") || is_name(&name[..got], b"WM/PartOfSet") {
+            let field = if name[6] == b'T' { Field::Track } else { Field::Disc };
+            // Texte, ou nombre de 32 bits (type 3).
+            if le16(&value_head) == ASF_DWORD {
+                let Some(value) = reader.array::<4>() else { return };
+                tags.set_number(field, u32::from_le_bytes(value));
+                reader.skip(length.saturating_sub(4));
+            } else {
+                read_string(reader, length, field, tags);
+            }
         } else {
             reader.skip(length);
         }

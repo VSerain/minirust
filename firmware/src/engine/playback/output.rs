@@ -84,10 +84,17 @@ pub fn power_up() -> bool {
 /// Horloge à vide avant de finir la mise en route : l'origine la laisse tourner ~67 ms.
 const CLOCK_ONLY_MS: u32 = 67;
 
-/// Termine la mise en route des DAC, l'horloge audio tournant déjà, comme l'origine.
+/// Termine la mise en route des DAC, l'horloge audio tournant déjà, comme l'origine :
+/// horloge à vide, arrêt de l'I2S, réglages sous sourdine, relance de l'I2S, puis le son.
+/// Au morceau suivant, l'horloge relancée rendait le son propre : sans cet arrêt-relance,
+/// le premier morceau après l'allumage grésillait encore parfois sur le vrai lecteur.
 pub fn finish_power_up(rate: Rate) {
     echo_sdk::clock::delay_ms(CLOCK_ONLY_MS);
-    let _ = cs43131::start_output(rate.dac_code());
+    echo_sdk::audio::pause_clock();
+    let _ = cs43131::prepare_output(rate.dac_code());
+    echo_sdk::clock::delay_ms(cs43131::QUIET_MS);
+    echo_sdk::audio::start(rate);
+    let _ = cs43131::release_output();
 }
 
 /// Applique tous les réglages de sortie, au lancement d'un morceau.

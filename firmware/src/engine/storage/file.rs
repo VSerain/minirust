@@ -63,8 +63,9 @@ impl File {
         true
     }
 
-    /// Lit au plus un secteur et avance le curseur. Renvoie le nombre d'octets lus,
-    /// 0 à la fin du fichier. `out` peut être plus grand, ou viser une autre RAM.
+    /// Lit au plus un secteur, ou plusieurs secteurs entiers d'un cluster, et avance le
+    /// curseur. Renvoie le nombre d'octets lus, 0 à la fin du fichier. `out` peut être plus
+    /// grand, ou viser une autre RAM.
     pub fn read(&mut self, cursor: usize, volume: &mut Volume, out: *mut u8, wanted: usize) -> usize {
         let cursor = cursor % MAX_CURSORS;
         let position = self.cursors[cursor].position;
@@ -73,6 +74,18 @@ impl File {
         }
         let in_cluster = position % volume.cluster_bytes();
         let lba = volume.cluster_lba(self.cursors[cursor].cluster) + in_cluster / SECTOR as u32;
+        // Secteurs entiers demandés : d'une seule commande, jusqu'à la fin du cluster.
+        let whole = (wanted / SECTOR)
+            .min(((volume.cluster_bytes() - in_cluster) / SECTOR as u32) as usize)
+            .min(((self.size - position) / SECTOR as u32) as usize);
+        if in_cluster as usize % SECTOR == 0 && whole >= 2 {
+            let out = unsafe { core::slice::from_raw_parts_mut(out, whole * SECTOR) };
+            if !volume.read_sectors(lba, out) {
+                return 0;
+            }
+            self.cursors[cursor].position += (whole * SECTOR) as u32;
+            return whole * SECTOR;
+        }
         if lba != self.sector_lba {
             self.sector_lba = NO_SECTOR;
             if !volume.read_sector(lba, &mut self.sector) {

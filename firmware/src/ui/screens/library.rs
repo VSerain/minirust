@@ -198,24 +198,27 @@ fn draw_left(ctx: &mut Context, cursor: usize) {
 
 /// Dessine le panneau droit. `cursor` est `None` tant qu'on n'y est pas entré.
 fn draw_right(ctx: &mut Context, header: &Header, rows: &Rows, cursor: Option<usize>) {
-    let count = rows.len(header);
     let first = list::page_start(cursor.unwrap_or(0));
     for row in 0..VISIBLE_ROWS {
-        let index = first + row;
-        let selected = cursor == Some(index);
-        list::draw_empty(&mut ctx.pack, Panel::Right, row, if selected { RowState::Selected } else { RowState::Normal });
-        if index >= count {
-            continue;
-        }
-        let line = rows.line(ctx, index);
-        let icon = match (line.folder, line.playlist) {
-            (true, _) => Image::ListFolder(selected),
-            (_, true) => Image::ListPlaylist(selected),
-            _ => Image::ListAudio(selected),
-        };
-        list::draw_image_at(&mut ctx.pack, Panel::Right, row, ICON_RIGHT, ICON_RIGHT_TOP, icon);
-        list::append(Panel::Right, row, LABEL_RIGHT, line.label.as_slice(), theme::row_text(selected), LABEL_RIGHT_WIDTH);
+        draw_right_row(ctx, header, rows, first + row, cursor == Some(first + row));
     }
+}
+
+/// Une ligne du panneau droit, la ligne `index` de la liste.
+fn draw_right_row(ctx: &mut Context, header: &Header, rows: &Rows, index: usize, selected: bool) {
+    let row = index - list::page_start(index);
+    list::draw_empty(&mut ctx.pack, Panel::Right, row, if selected { RowState::Selected } else { RowState::Normal });
+    if index >= rows.len(header) {
+        return;
+    }
+    let line = rows.line(ctx, index);
+    let icon = match (line.folder, line.playlist) {
+        (true, _) => Image::ListFolder(selected),
+        (_, true) => Image::ListPlaylist(selected),
+        _ => Image::ListAudio(selected),
+    };
+    list::draw_image_at(&mut ctx.pack, Panel::Right, row, ICON_RIGHT, ICON_RIGHT_TOP, icon);
+    list::append(Panel::Right, row, LABEL_RIGHT, line.label.as_slice(), theme::row_text(selected), LABEL_RIGHT_WIDTH);
 }
 
 fn draw(ctx: &mut Context, header: &Header, title: Text, left: usize, rows: &Rows, cursor: Option<usize>) {
@@ -306,8 +309,19 @@ fn browse_from(ctx: &mut Context, header: &Header, title: Text, left: usize, row
         return false;
     }
     let mut cursor = start.min(count - 1);
+    // Ligne choisie à l'écran, si l'écran est à jour (voir `list::same_page`).
+    let mut shown: Option<usize> = None;
     loop {
-        draw(ctx, header, title, left, &rows, Some(cursor));
+        match shown {
+            Some(previous) if list::same_page(previous, cursor) => {
+                if previous != cursor {
+                    draw_right_row(ctx, header, &rows, previous, false);
+                    draw_right_row(ctx, header, &rows, cursor, true);
+                }
+            }
+            _ => draw(ctx, header, title, left, &rows, Some(cursor)),
+        }
+        shown = Some(cursor);
         let line = rows.line(ctx, cursor);
         let row = cursor - list::page_start(cursor);
         let mut name = Marquee::new(list::text_zone(Panel::Right, row, LABEL_RIGHT, LABEL_RIGHT_WIDTH), line.label);
@@ -341,6 +355,7 @@ fn browse_from(ctx: &mut Context, header: &Header, title: Text, left: usize, row
                 if home {
                     return true;
                 }
+                shown = None;
             }
             _ => {}
         }
