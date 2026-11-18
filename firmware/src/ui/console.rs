@@ -8,6 +8,7 @@
 //! - `etat` : volume, lecture, piste, position, écran, titre ;
 //! - `lire ADRESSE [MOTS]` : mots de 32 bits en hexadécimal (mémoire ou registres) ;
 //! - `ecrire ADRESSE VALEUR` : écrit un mot de 32 bits ;
+//! - `vitesse 96|232` : fréquence du cœur pendant la lecture ;
 //! - `charger CODE DONNEES CRC` : reçoit un firmware en octets bruts et le lance à la place de
 //!   celui-ci, sans rien écrire en flash (`tools/usb_load.py` s'en charge).
 //!
@@ -155,7 +156,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -172,6 +173,11 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
         },
         b"etat" => state(ctx, &mut reply),
+        b"vitesse" => {
+            let slow = first == Some(b"96");
+            crate::engine::playback::player::force_slow_playback(slow, ctx.player.is_active());
+            reply.push(b"coeur ").decimal(echo_sdk::clock::core_hz() / 1_000_000).push(b" MHz");
+        }
         b"lire" => match first.and_then(number) {
             Some(address) => {
                 let count = second.and_then(number).unwrap_or(1).clamp(1, MAX_WORDS);

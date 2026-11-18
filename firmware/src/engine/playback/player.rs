@@ -10,8 +10,20 @@ fn set_speed(fast: bool) {
     if !echo_sdk::mmc::internal_is_sd_nand() {
         return;
     }
+    let fast = fast && !SLOW_PLAYBACK.load(core::sync::atomic::Ordering::Relaxed);
     clock::set_core_clock(if fast { &echo_sdk::board::CLOCK_232_MHZ } else { &echo_sdk::board::CLOCK_96_MHZ });
     echo_sdk::mmc::follow_core_clock();
+}
+
+/// Version `etapes`, commande `vitesse` : lecture à 96 MHz, pour mesurer si la marge suffit
+/// depuis que la lecture des boutons ne bloque plus le cœur 0.
+static SLOW_PLAYBACK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Choisit la vitesse du cœur pendant la lecture, et l'applique tout de suite.
+#[cfg(feature = "etapes")]
+pub fn force_slow_playback(slow: bool, playing: bool) {
+    SLOW_PLAYBACK.store(slow, core::sync::atomic::Ordering::Relaxed);
+    set_speed(playing);
 }
 
 /// Temps d'affilée que `tick` peut donner au son, en ms.

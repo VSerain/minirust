@@ -179,8 +179,9 @@ fn idct_reduced(block: &[i32; BLOCK], n: usize, out: &mut [u8; BLOCK]) {
     let mut rows = [[0i32; 4]; 4];
     for v in 0..n {
         for x in 0..n {
-            let sum: i32 = (0..n).map(|u| table(x, u) * block[v * 8 + u]).sum();
-            rows[v][x] = (sum + (1 << (REDUCED_SHIFT - 1))) >> REDUCED_SHIFT;
+            // En 64 bits : un coefficient continu fois sa quantification dépasse 2^19.
+            let sum: i64 = (0..n).map(|u| table(x, u) as i64 * block[v * 8 + u] as i64).sum();
+            rows[v][x] = ((sum + (1 << (REDUCED_SHIFT - 1))) >> REDUCED_SHIFT) as i32;
         }
     }
     // Facteur 1/4 de la transformée JPEG, et le décalage de 128.
