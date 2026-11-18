@@ -49,11 +49,24 @@ static TABLE: Table = table();
 
 /// Une interruption que personne n'a demandée, ou une faute : on s'arrête là.
 unsafe extern "C" fn unexpected() {
-    loop {}
+    // Pas de pile d'exception à lire ici : le numéro d'exception suffit à la reconnaître.
+    probe::crash(0, 0)
+}
+
+/// Interruptions reçues depuis le démarrage, pour les relevés de diagnostic : DMA audio et
+/// mailbox. Un compte qui n'avance pas dit qu'une source ne réveille pas le cœur 0.
+pub static DMA_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub static MAILBOX_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Interruptions DMA et mailbox reçues depuis le démarrage.
+pub fn counts() -> (u32, u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    (DMA_COUNT.load(Relaxed), MAILBOX_COUNT.load(Relaxed))
 }
 
 /// Le réveil a eu lieu : le message reste à lire, la ligne resterait donc active.
 unsafe extern "C" fn on_mailbox() {
+    MAILBOX_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     reg::write(NVIC_DISABLE, WAKE_MAILBOX);
 }
 

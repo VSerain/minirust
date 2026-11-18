@@ -21,6 +21,11 @@ impl Sink {
         self.ring.free() / 2
     }
 
+    /// Trames que l'anneau peut tenir en tout.
+    pub fn capacity_frames(&self) -> usize {
+        self.ring.capacity() / 2
+    }
+
     /// Dépose une trame 16 bits, à condition qu'il reste de la place.
     #[inline]
     pub fn push_16(&mut self, left: i16, right: i16) {

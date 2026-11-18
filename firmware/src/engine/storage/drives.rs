@@ -1,8 +1,9 @@
 //! Les deux supports du lecteur : mémoire interne et carte SD.
-use super::fat::{Entry, Volume, CARD_MBR, INTERNAL_MBR};
+use super::fat::{Entry, Volume, CARD_MBR};
+use super::layout;
+use echo_sdk::clock;
 use echo_sdk::mmc::{self, Host, EMMC, SD};
 
-const MAX_DEPTH: usize = 16;
 const ENTRIES_PER_READ: usize = 8;
 const FNV_START: u32 = 0x811C_9DC5;
 const FNV_PRIME: u32 = 0x0100_0193;
@@ -16,60 +17,102 @@ pub enum Drive {
 pub struct Drives {
     internal: Option<Volume>,
     card: Option<Volume>,
+    /// Vrai si la carte en place n'a pas pu s'ouvrir : on ne réessaie qu'après son retrait,
+    /// sinon chaque accès bloquerait l'interface.
+    card_failed: bool,
+    /// Comment la mémoire interne a répondu : pour l'écran de démarrage.
+    pub report: InternalReport,
 }
 
+/// Ce que l'initialisation de la mémoire interne a donné, protocole par protocole.
+#[derive(Clone, Copy)]
+pub struct InternalReport {
+    /// Échec en eMMC : commande et erreur. `None` si l'eMMC a répondu.
+    pub emmc: Option<(u32, mmc::Error)>,
+    /// Échec en SD, essayé seulement si l'eMMC a échoué.
+    pub sd: Option<(u32, mmc::Error)>,
+    /// Le protocole qui a marché.
+    pub kind: Option<&'static str>,
+}
+
+fn failure(result: Result<(), mmc::Error>) -> Option<(u32, mmc::Error)> {
+    result.err().map(|e| mmc::last_failure().unwrap_or((u32::MAX & 0xFF, e)))
+}
+
+/// Une carte qui vient d'arriver : le contact de présence se ferme avant qu'elle soit bien
+/// en place et alimentée. Sur le vrai lecteur, ouverte aussitôt, elle se lisait de travers
+/// et paraissait vide.
+const CARD_SETTLE_MS: u32 = 300;
+const CARD_OPEN_TRIES: u32 = 3;
+
 fn open_card() -> Option<Volume> {
-    if !mmc::card_present() {
-        return None;
+    for _ in 0..CARD_OPEN_TRIES {
+        if !mmc::card_present() {
+            return None;
+        }
+        let host = Host { base: SD };
+        if host.init_sd().is_ok() {
+            if let Some(volume) = Volume::open(host, CARD_MBR) {
+                return Some(volume);
+            }
+        }
+        clock::delay_ms(CARD_SETTLE_MS);
     }
-    let host = Host { base: SD };
-    host.init_sd().ok()?;
-    Volume::open(host, CARD_MBR)
+    None
 }
 
 impl Drives {
     pub fn open() -> Drives {
         let host = Host { base: EMMC };
         // Le modèle 8 Go a une eMMC, le 512 Mo une SD NAND sur le même contrôleur.
-        let ready = host.init_emmc().or_else(|_| host.init_sd()).is_ok();
-        let internal = ready.then(|| Volume::open(host, INTERNAL_MBR)).flatten();
-        Drives { internal, card: open_card() }
+        let emmc = failure(host.init_emmc());
+        let sd = if emmc.is_some() { failure(host.init_sd()) } else { None };
+        let kind = match (emmc, sd) {
+            (None, _) => Some("EMMC"),
+            (Some(_), None) => Some("SD"),
+            _ => None,
+        };
+        // L'IDB dit où commence le volume utilisateur, comme pour l'origine.
+        let internal = kind.and_then(|_| {
+            layout::read();
+            Volume::open(host, layout::mbr())
+        });
+        let card = open_card();
+        Drives { internal, card_failed: card.is_none() && mmc::card_present(), card, report: InternalReport { emmc, sd, kind } }
     }
 
     pub fn card_inserted(&self) -> bool {
         mmc::card_present()
     }
 
-    /// Empreinte du contenu d'un support : noms et tailles de tous ses fichiers. Zéro s'il
-    /// est absent. Elle dit si la médiathèque est encore juste.
+    /// Empreinte du contenu d'un support : noms et tailles des entrées de la racine, et
+    /// occupation du volume (`Volume::allocation`). Zéro s'il est absent. Elle dit si la
+    /// médiathèque est encore juste. Parcourir tous les dossiers prenait plusieurs secondes
+    /// sur une carte de 10 Go à chaque démarrage ; en échange, un fichier simplement renommé
+    /// hors de la racine ne se voit plus.
     pub fn signature(&mut self, drive: Drive) -> u32 {
         let Some(volume) = self.volume(drive) else { return 0 };
         let mut hash = FNV_START;
-        let mut stack = [(0u32, 0u32); MAX_DEPTH];
-        stack[0] = (volume.root(), 0);
-        let mut depth = 1;
-        while depth > 0 {
-            let (folder, start) = stack[depth - 1];
+        let mut mix = |word: u32| hash = (hash ^ word).wrapping_mul(FNV_PRIME);
+        let mut start = 0;
+        loop {
             let mut batch = [Entry::EMPTY; ENTRIES_PER_READ];
             let mut found = 0;
-            let next = volume.list_from(folder, start, |entry| {
+            let next = volume.list_from(volume.root(), start, |entry| {
                 batch[found] = entry;
                 found += 1;
                 found < ENTRIES_PER_READ
             });
-            match next {
-                Some(position) => stack[depth - 1].1 = position,
-                None => depth -= 1,
-            }
             for entry in &batch[..found] {
-                entry.name().iter().for_each(|c| hash = (hash ^ *c as u32).wrapping_mul(FNV_PRIME));
-                hash = (hash ^ entry.size).wrapping_mul(FNV_PRIME);
-                if entry.directory && depth < MAX_DEPTH {
-                    stack[depth] = (entry.cluster, 0);
-                    depth += 1;
-                }
+                entry.name().iter().for_each(|c| mix(*c as u32));
+                mix(entry.size);
+            }
+            match next {
+                Some(position) => start = position,
+                None => break,
             }
         }
+        volume.allocation(&mut |bytes| bytes.chunks_exact(4).for_each(|w| mix(u32::from_le_bytes([w[0], w[1], w[2], w[3]]))));
         hash.max(1)
     }
 
@@ -81,8 +124,11 @@ impl Drives {
                 // La carte a pu être insérée ou retirée depuis le dernier passage.
                 if !mmc::card_present() {
                     self.card = None;
-                } else if self.card.is_none() {
+                    self.card_failed = false;
+                } else if self.card.is_none() && !self.card_failed {
+                    clock::delay_ms(CARD_SETTLE_MS);
                     self.card = open_card();
+                    self.card_failed = self.card.is_none();
                 }
                 self.card.as_mut()
             }

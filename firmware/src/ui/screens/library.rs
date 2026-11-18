@@ -9,7 +9,7 @@ use crate::engine::library::database::{self, Group, Header, Order, Playlist, Tra
 use crate::engine::library::scan;
 use crate::engine::storage::settings::Origin;
 use crate::resources::texts::Label;
-use crate::resources::{Image, Text};
+use crate::resources::{Image, Pack, Text};
 use crate::ui::components::list::{self, Panel, RowState};
 use crate::ui::components::marquee::{self, Marquee};
 use super::drive_select;
@@ -348,35 +348,60 @@ fn browse_from(ctx: &mut Context, header: &Header, title: Text, left: usize, row
 }
 
 /// Remet la médiathèque à jour si un support a changé. Sans musique en cours, c'est
-/// automatique. Sinon le lecteur demande, car la mise à jour arrête la lecture.
+/// automatique, et l'écran d'actualisation s'affiche dès la vérification : sur une grosse
+/// carte, elle prend déjà plusieurs secondes. Avec de la musique, le lecteur vérifie sans
+/// rien montrer puis demande, car la mise à jour arrête la lecture.
 pub fn refresh_if_outdated(ctx: &mut Context) -> bool {
-    if !Header::load().is_outdated(&mut ctx.drives) {
-        return false;
-    }
-    if !ctx.player.is_active() || ctx.confirm(UPDATE_QUESTION) {
+    if ctx.player.is_active() {
+        if !Header::load().is_outdated(&mut ctx.drives) || !ctx.confirm(UPDATE_QUESTION) {
+            return false;
+        }
         update(ctx);
         return true;
     }
-    false
+    // Empreinte rapide : rien à montrer tant qu'il n'y a rien à refaire.
+    if !Header::load().is_outdated(&mut ctx.drives) {
+        ctx.note_activity();
+        return false;
+    }
+    update(ctx);
+    true
 }
 
-fn update(ctx: &mut Context) -> Header {
-    ctx.player.stop();
+/// La barre animée de l'écran d'actualisation, qui avance tant que le travail avance.
+#[derive(Default)]
+struct UpdateBar {
+    frame: u8,
+    next: u32,
+}
+
+impl UpdateBar {
+    fn tick(&mut self, pack: &mut Pack) {
+        let now = clock::now_ms();
+        if now.wrapping_sub(self.next) as i32 >= 0 {
+            self.next = now + UPDATE_FRAME_MS;
+            pack.draw(Image::UpdateBar(self.frame), UPDATE_BAR_X, UPDATE_BAR_Y);
+            self.frame = (self.frame + 1) % UPDATE_FRAMES;
+        }
+    }
+}
+
+fn draw_updating(ctx: &mut Context) {
     let (title, label) = (ctx.text(Text::LIBRARY), ctx.text(UPDATING));
     background::draw(&mut ctx.pack, Image::ListBackground);
     ctx.draw_status(title.as_slice());
     display::fill(0, CONTENT_TOP, display::WIDTH, display::HEIGHT - CONTENT_TOP, BLACK);
     text::draw_centered(0, display::WIDTH, UPDATE_TEXT_Y, label.as_slice(), theme::palette().text);
+}
+
+fn update(ctx: &mut Context) -> Header {
+    ctx.player.stop();
+    draw_updating(ctx);
+    let mut bar = UpdateBar::default();
     let pack = &mut ctx.pack;
-    let (mut frame, mut next) = (0, 0);
-    scan::update(&mut ctx.drives, || {
-        let now = clock::now_ms();
-        if now.wrapping_sub(next) as i32 >= 0 {
-            next = now + UPDATE_FRAME_MS;
-            pack.draw(Image::UpdateBar(frame), UPDATE_BAR_X, UPDATE_BAR_Y);
-            frame = (frame + 1) % UPDATE_FRAMES;
-        }
-    })
+    let header = scan::update(&mut ctx.drives, || bar.tick(pack));
+    ctx.note_activity();
+    header
 }
 
 pub fn run(ctx: &mut Context) {

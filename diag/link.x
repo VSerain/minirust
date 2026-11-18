@@ -11,8 +11,8 @@ ENTRY(start);
 
 SECTIONS
 {
-  .text : { *(.text .text.*) *(.rodata .rodata.*) } > CODE
+  .text : { KEEP(*(.vectors)) *(.text .text.*) *(.rodata .rodata.*) } > CODE
   .data : { KEEP(*(.entry)) *(.data .data.*) } > DATA
-  .bss (NOLOAD) : { *(.bss .bss.*) *(COMMON) } > DATA
+  .bss (NOLOAD) : { . = ALIGN(4); __bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __bss_end = .; } > DATA
   /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) }
 }

@@ -2,6 +2,7 @@
 //!
 //! `tools/pack_firmware.py` copie les modules du firmware officiel dans notre
 //! image : un secteur d'annuaire, puis le code et les données de chaque décodeur.
+use crate::engine::trace;
 use echo_sdk::core1;
 use echo_sdk::mmc::{Host, EMMC, SECTOR};
 
@@ -39,6 +40,29 @@ fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
+/// Version `etapes` : relit le premier secteur du décodeur et le compare à la RAM du cœur 1,
+/// pour savoir si la copie y arrive vraiment sur le vrai lecteur.
+fn check_copy(host: &Host, offset: u32) {
+    let mut sector = [0u8; SECTOR];
+    if host.read(DIRECTORY_LBA + offset / SECTOR as u32, &mut sector).is_err() {
+        trace::step("RELECTURE DU DECODEUR IMPOSSIBLE");
+        return;
+    }
+    let skip = (offset % SECTOR as u32) as usize;
+    let stored = |i: usize| u32::from_le_bytes([sector[skip + i], sector[skip + i + 1], sector[skip + i + 2], sector[skip + i + 3]]);
+    let in_ram = |i: usize| unsafe { core::ptr::read_volatile((core1::CODE as usize + i) as *const u32) };
+    let wrong = (0..(SECTOR - skip) / 4).filter(|w| stored(w * 4) != in_ram(w * 4)).count() as u32;
+    COPY_ERRORS.store(wrong, core::sync::atomic::Ordering::Relaxed);
+    trace::status("COPIE: ECARTS PILE ENTREE", &[wrong, in_ram(0), in_ram(4)]);
+}
+
+/// Mots faux dans le premier secteur copié, relevé par `check_copy` (version `etapes`).
+static COPY_ERRORS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub fn copy_errors() -> u32 {
+    COPY_ERRORS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 fn copy(host: &Host, offset: u32, length: u32, target: u32) -> bool {
     let mut sector = [0u8; SECTOR];
     let first = DIRECTORY_LBA + offset / SECTOR as u32;
@@ -67,6 +91,9 @@ pub fn load(id: u32) -> bool {
     unsafe { core::ptr::write_bytes(core1::CODE as *mut u8, 0, core1::RAM_BYTES) };
     if code_len == 0 || !copy(&host, code_at, code_len, core1::CODE) || !copy(&host, data_at, data_len, core1::DATA) {
         return false;
+    }
+    if trace::enabled() {
+        check_copy(&host, code_at);
     }
     unsafe { core::ptr::copy_nonoverlapping(CLOCK_TABLE.as_ptr(), core1::DATA as *mut u32, CLOCK_TABLE.len()) };
     true

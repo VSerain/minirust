@@ -197,15 +197,29 @@ def section(name):
 sizes = subprocess.run(['arm-none-eabi-size', '-A', elf], capture_output=True, text=True).stdout
 bss = next(int(l.split()[1]) for l in sizes.splitlines() if l.startswith('.bss'))
 code, data = section('.text'), section('.data')
-first = 0xD68                                  # file offset of the first byte of code
+# Data stored word-aligned, as in stock images: a boot ROM copying by words may require it.
+code += bytes(-len(code) % 16)
+# File offset of the first byte of code: exactly where stock images keep module 0
+# (0x030795CC). The real boot ROM did not start our code stored at 0x1200, and started it
+# in a stock image at this place.
+first = 0x297CC
+assert first >= 0x200 + len(code), 'code trop gros pour sa place'
+data += bytes(-len(data) % 16)
+bss += -bss % 16
 code_load = LOAD_BASE + first - 0x200
 data_load = code_load + len(code)
-end_load = data_load + len(data)
-img = bytearray(first + len(code) + len(data) + 4096)
+# Module 1 : la boot ROM le copie aussi. L'origine y met l'overlay d'initialisation ; nous
+# n'en avons pas besoin, mais une longueur nulle a laissé le vrai lecteur figé, alors il reçoit
+# 16 octets nuls de code et de données. Ses données tombent dans notre BSS : des zéros, sans
+# effet. Pas de BSS, comme le module 1 de l'origine.
+FILLER = 16
+filler_load = data_load + len(data)
+end_load = filler_load + 2 * FILLER
+img = bytearray(first + len(code) + len(data) + 2 * FILLER + 4096)
 img[0x1F8:0x200] = b'RKnanoFW'
 struct.pack_into('<II', img, 0x200, LOAD_BASE, MODULES)
 struct.pack_into('<8I', img, TABLE, code_load, CODE_EXEC, len(code), data_load, DATA_EXEC, len(data), DATA_EXEC + len(data), bss)
-struct.pack_into('<8I', img, TABLE + 32, end_load, 0x0307A000, 0, end_load, 0x0301E000, 0, 0x0301E000, 0)
+struct.pack_into('<8I', img, TABLE + 32, filler_load, 0x0307A000, FILLER, filler_load + FILLER, 0x0301E000, FILLER, 0x0301E000 + FILLER, 0)
 img[first:first + len(code)] = code
 img[first + len(code):first + len(code) + len(data)] = data
 if stock:
@@ -233,9 +247,34 @@ def crc(data):
     return value
 
 
+# Section table of MINIV400.IMG (0x50 to 0x1F8), written as is into our images. Groups of
+# (count, then count pairs of file offset and length): firmware (four entries, the first
+# three empty at 0x200), the two fonts, the encoding tables, the texts, the images, and an
+# empty last group; 0x1F4 is the end of the content rounded to 4 KB.
+#
+# Kept identical to stock: these values are the only ones seen starting on a real player
+# (diag/blink). Every other try also broke the header copy (see finish), so whether other
+# values would do is unknown; our firmware never reads the table, so this costs nothing.
+STOCK_SECTIONS = [
+    (0x50, 4), (0x54, 0x200), (0x5C, 0x200), (0x64, 0x200), (0x6C, 0x200), (0x70, 0x1859BC),
+    (0x74, 2), (0x78, 0x185BBC), (0x7C, 0x201C06), (0x80, 0x3877C2), (0x84, 0x211C06),
+    (0xC8, 1), (0xCC, 0x5993C8), (0xD0, 0x1CA34A),
+    (0xF4, 1), (0xF8, 0x763712), (0xFC, 0x25DD7A),
+    (0x148, 1), (0x14C, 0x9C148C), (0x150, 0x160A02A),
+    (0x19C, 1), (0x1F4, 0x1FCC000),
+]
+
+
+def sections(final):
+    assert end_load - LOAD_BASE <= 0x1859BC, 'modules au-delà de la longueur du firmware'
+    for offset, value in STOCK_SECTIONS:
+        struct.pack_into('<I', final, offset, value)
+
+
 def finish(path):
     final = bytearray(img.ljust(IMAGE_BYTES, b'\0'))
     assert len(final) == IMAGE_BYTES, 'image trop grosse'
+    sections(final)
     # Build date, in BCD: year (low byte first), day, month.
     today = time.localtime()
     bcd = lambda value: value // 10 << 4 | value % 10
@@ -243,6 +282,12 @@ def finish(path):
     final[0x0C:0x10] = bytes.fromhex('10325476')
     final[0x10:0x18] = b'Rockchip'
     final[0x30:0x3E] = b'RKnano SDK 1.0'
+    # Copie de l'en-tête (0x000 à 0x1FF) à l'offset écrit en 0x1F4, comme toutes les images
+    # d'origine. Le vrai lecteur ne démarre pas sans elle, ni si elle diffère de l'en-tête
+    # (essais de diag/blink sur un 512 Mo) : c'est la cause de l'écran noir.
+    copy = struct.unpack_from('<I', final, 0x1F4)[0]
+    assert len(img) <= copy and not any(final[copy:copy + 0x200]), 'contenu sur la copie de l\'en-tête'
+    final[copy:copy + 0x200] = final[:0x200]
     open(path, 'wb').write(final + struct.pack('<I', crc(final)))
 
 

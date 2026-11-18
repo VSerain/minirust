@@ -1,5 +1,8 @@
 //! Lecture d'un morceau : la source remplit l'anneau, et cette partie le vide vers
 //! la sortie audio. `pump` est à appeler en boucle, il ne bloque jamais longtemps.
+use echo_sdk::{clock, interrupts};
+const REPORT_MS: u32 = 2000;
+use crate::engine::trace;
 use super::{feeder, health};
 use super::sink::Sink;
 use super::wav_source::WavSource;
@@ -105,28 +108,102 @@ pub struct Stream {
     /// Vrai quand le son sort en continu : un anneau vide est alors une coupure. Faux au
     /// départ, après une pause ou un saut, le temps que l'anneau se remplisse.
     flowing: bool,
+    /// Relevés de la version `etapes`.
+    report_at: u32,
+    report_played: u32,
+    report_dma: u32,
+    report_mailbox: u32,
+    busy_ms: u32,
+    reports: u32,
+    /// Dernier appel de `pump`, et le plus long écart entre deux appels depuis le relevé
+    /// précédent : le temps où la boucle principale n'a ni rempli l'anneau ni lu les touches.
+    last_pump_at: u32,
+    longest_gap_ms: u32,
 }
 
 impl Stream {
     /// Ouvre un fichier et prépare la sortie. `None` si le format n'est pas pris en charge.
     pub fn open(volume: &mut Volume, entry: &Entry, settings: &Settings) -> Option<Stream> {
+        trace::step("OUVERTURE DU FICHIER");
         let source = Source::open(entry, volume)?;
         let Some(rate) = rate(source.hertz()) else {
+            trace::step("FREQUENCE REFUSEE");
             source.stop();
             return None;
         };
+        trace::step("VIDAGE DE LA SORTIE");
         feeder::reset();
+        trace::step("ALLUMAGE DES DAC (I2C0)");
+        let fresh = output::power_up();
+        trace::step("I2S ET PLL AUDIO");
         audio::start(rate);
+        if fresh {
+            trace::step("DAC: FIN DE MISE EN ROUTE");
+            output::finish_power_up(rate);
+        }
+        trace::step("REGLAGES DES DAC (I2C0)");
         output::apply(settings);
+        trace::step("FREQUENCE DES DAC");
         output::set_rate(rate);
+        trace::step("SORTIE PRETE");
         let mut sink = Sink::default();
         sink.set_equalizer(Equalizer::new(settings.get(Choice::Equalizer), source.hertz(), &settings.custom_eq));
-        Some(Stream { source, sink, start_ms: 0, flowing: false })
+        Some(Stream { source, sink, start_ms: 0, flowing: false, report_at: clock::now_ms(), report_played: 0, report_dma: 0, report_mailbox: 0, busy_ms: 0, reports: 0, last_pump_at: clock::now_ms(), longest_gap_ms: 0 })
+    }
+
+    /// Version `etapes` : toutes les deux secondes environ, « J C A % E G » : trames jouées
+    /// depuis le relevé précédent, coupures depuis le début, trames d'avance dans l'anneau,
+    /// pour cent du temps passé à remplir, durée réelle de la fenêtre (ms) et plus long écart
+    /// entre deux passages de la boucle principale (ms) ; « T L M » : durée moyenne d'un
+    /// décodage (ms), demandes de fichier et leur durée moyenne (ms). Si tout va bien, J vaut
+    /// la fréquence d'échantillonnage fois E / 1000.
+    fn report(&mut self) {
+        let now = clock::now_ms();
+        let elapsed = now.wrapping_sub(self.report_at);
+        if elapsed < REPORT_MS {
+            return;
+        }
+        let played = feeder::played_frames();
+        let busy = self.busy_ms * 100 / elapsed.max(1);
+        let (dma, mailbox) = interrupts::counts();
+        let [decodes, decode_ms, reads, read_ms] = crate::engine::codecs::stock::take_timings();
+        self.reports += 1;
+        let show = trace::status;
+        let _ = decodes;
+        show(
+            "JCA%EG TLM",
+            &[
+                played.wrapping_sub(self.report_played),
+                health::underruns(),
+                (self.sink.ring.len() / WAV_CHANNELS as usize) as u32,
+                busy,
+                elapsed,
+                self.longest_gap_ms,
+                decode_ms,
+                reads,
+                read_ms,
+            ],
+        );
+        self.longest_gap_ms = 0;
+        self.report_dma = dma;
+        self.report_mailbox = mailbox;
+        self.report_at = now;
+        self.report_played = played;
+        self.busy_ms = 0;
     }
 
     /// Fait avancer la lecture. Renvoie `false` quand le morceau est terminé.
     pub fn pump(&mut self, volume: &mut Volume, paused: bool) -> bool {
+        let started = if trace::enabled() { Some(clock::now_ms()) } else { None };
+        if let Some(now) = started {
+            self.longest_gap_ms = self.longest_gap_ms.max(now.wrapping_sub(self.last_pump_at));
+            self.last_pump_at = now;
+        }
         self.source.pump(volume, &mut self.sink);
+        if let Some(started) = started {
+            self.busy_ms += clock::now_ms().wrapping_sub(started);
+            self.report();
+        }
         if paused {
             feeder::pause();
             self.flowing = false;
@@ -138,6 +215,9 @@ impl Stream {
         }
         // On attend un bloc entier : repartir sur trois fois rien casserait le son à nouveau.
         if finished || self.sink.ring.len() >= dma::MAX_BLOCK as usize {
+            if !self.flowing {
+                trace::step("SON LANCE (DMA)");
+            }
             feeder::resume();
             self.flowing = !finished;
         }

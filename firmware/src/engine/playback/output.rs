@@ -69,11 +69,29 @@ pub fn apply_gain(settings: &Settings) {
     let _ = cs43131::set_gain(if settings.get(Choice::Gain) == 0 { Gain::Low } else { Gain::High });
 }
 
+/// Allume et règle les DAC la première fois. Comme l'origine, avant de lancer l'horloge
+/// audio (PLL et I2S), juste avant. Essai sur le vrai lecteur : allumés dès l'écran de
+/// démarrage, longtemps avant la première horloge audio, le premier morceau grésillait.
+/// Vrai si on vient de les allumer : `finish_power_up` doit suivre, horloge lancée.
+pub fn power_up() -> bool {
+    if DACS_READY.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    let _ = cs43131::init();
+    true
+}
+
+/// Horloge à vide avant de finir la mise en route : l'origine la laisse tourner ~67 ms.
+const CLOCK_ONLY_MS: u32 = 67;
+
+/// Termine la mise en route des DAC, l'horloge audio tournant déjà, comme l'origine.
+pub fn finish_power_up(rate: Rate) {
+    echo_sdk::clock::delay_ms(CLOCK_ONLY_MS);
+    let _ = cs43131::start_output(rate.dac_code());
+}
+
 /// Applique tous les réglages de sortie, au lancement d'un morceau.
 pub fn apply(settings: &Settings) {
-    if !DACS_READY.swap(true, Ordering::Relaxed) {
-        let _ = cs43131::init();
-    }
     apply_filter(settings);
     apply_gain(settings);
     apply_volume(settings);

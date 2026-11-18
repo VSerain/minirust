@@ -67,7 +67,56 @@ extern "C" {
     pub(crate) fn echo_fault_entry();
 }
 
-/// Faute pendant une sonde : on la saute ; sinon, on s'arrête là comme avant.
+/// Ce que le processeur dit d'une faute qui n'est pas une sonde.
+#[derive(Clone, Copy)]
+pub struct Crash {
+    /// Instruction fautive, et adresse de retour de la fonction en cours.
+    pub pc: u32,
+    pub lr: u32,
+    /// Causes : `CFSR` (accès, instruction, usage), `HFSR`, et l'adresse fautive si connue.
+    pub cfsr: u32,
+    pub hfsr: u32,
+    pub address: u32,
+    /// Numéro d'exception (`IPSR`) : 3 pour une faute, 16 et plus pour une interruption
+    /// que personne n'a demandée.
+    pub exception: u32,
+}
+
+const BFAR: u32 = 0xE000_ED38;
+const MMFAR: u32 = 0xE000_ED34;
+const BFAR_VALID: u32 = 1 << 15;
+const MMFAR_VALID: u32 = 1 << 7;
+const STACKED_LR: usize = 5;
+
+/// Fonction appelée sur une faute ou une interruption inattendue : le firmware y affiche la
+/// cause, sinon le lecteur reste figé sans rien dire. Elle ne revient pas.
+static mut ON_CRASH: Option<fn(&Crash) -> !> = None;
+
+/// Choisit la fonction appelée en cas de plantage.
+pub fn on_crash(report: fn(&Crash) -> !) {
+    unsafe { core::ptr::addr_of_mut!(ON_CRASH).write_volatile(Some(report)) };
+}
+
+/// Rapporte un plantage : jamais de retour.
+pub(crate) fn crash(pc: u32, lr: u32) -> ! {
+    let cfsr = reg::read(CFSR);
+    let address = if cfsr & BFAR_VALID != 0 {
+        reg::read(BFAR)
+    } else if cfsr & MMFAR_VALID != 0 {
+        reg::read(MMFAR)
+    } else {
+        0
+    };
+    let exception: u32;
+    unsafe { core::arch::asm!("mrs {}, ipsr", out(reg) exception) };
+    let crash = Crash { pc, lr, cfsr, hfsr: reg::read(HFSR), address, exception: exception & 0x1FF };
+    if let Some(report) = unsafe { core::ptr::addr_of!(ON_CRASH).read_volatile() } {
+        report(&crash);
+    }
+    loop {}
+}
+
+/// Faute pendant une sonde : on la saute ; sinon, le firmware affiche ce qui s'est passé.
 #[no_mangle]
 unsafe extern "C" fn echo_on_fault(frame: *mut u32) {
     let pc = frame.add(STACKED_PC).read_volatile();
@@ -77,7 +126,7 @@ unsafe extern "C" fn echo_on_fault(frame: *mut u32) {
     } else if pc == core::ptr::addr_of!(echo_probe_store) as u32 {
         frame.add(STACKED_R2).write_volatile(1);
     } else {
-        loop {}
+        crash(pc, frame.add(STACKED_LR).read_volatile());
     }
     frame.add(STACKED_PC).write_volatile(pc + PROBE_INSTRUCTION_BYTES);
     reg::write(CFSR, reg::read(CFSR));

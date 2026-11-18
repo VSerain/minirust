@@ -151,8 +151,30 @@ Encore inconnu ou manquant :
   `engine/playback/health.rs` et affichées dans « Informations produit » ;
 - délais du reset des DAC : relevés sur l'origine (0,6 à 5,4 ms), nous prenons 10 ms par prudence ;
 - horloge rapide de la carte SD, déduite de celle de l'eMMC ;
-- table de sections de l'en-tête (`0x70`…) et découpage en modules, laissés vides ;
+- en-tête de l'image : nos images n'étaient pas lancées par le vrai lecteur (écran noir, ni
+  rétroéclairage ni USB). Cause trouvée le 17/11/2026 par sondes (`diag/blink`) : l'origine
+  garde une copie de l'en-tête à l'offset écrit en `0x1F4`, que la puce exige. Corrigé dans
+  `tools/pack_firmware.py`, et l'émulateur refuse désormais une image sans cette copie ;
 - zone utilisée pour nos données (`0x2F000`, `0x30000`, `0x41000`) : à vérifier sur un vrai lecteur.
+
+Essais sur le vrai lecteur 512 Mo, 16 et 17/11/2026 : le firmware de diagnostic démarre et
+s'affiche, après trois corrections trouvées par sondes clignotantes (`diag/blink`,
+`diag/MINIETAPES.IMG`) : copie de l'en-tête à l'offset de `0x1F4`, reprise des mains du
+chargeur (`sdk/src/startup.rs`), retour au quartz avant de reprogrammer la PLL (`board.rs`).
+Mesuré : SRAM système de 640 Ko (l'émulateur est passé de 1 Mo à 640 Ko ; l'origine et notre
+firmware restent sous `0x03082000`). La RAM du cœur 1 lisait 0 Ko faute d'horloge : le
+diagnostic l'alimente désormais : 384 Ko confirmés. Cœur Cortex-M3 r2p0. Écran : des pixels
+se perdaient tant que le tampon d'écriture du cœur restait actif ; `display::init` le coupe,
+et les 9 lignes du diagnostic s'affichent entières. Fréquence réelle encore non mesurée
+(SysTick n'a pas de référence utilisable).
+
+Notre firmware complet démarre ensuite sur le vrai 512 Mo et l'interface répond, après :
+lecture de la SD NAND adressée en octets (SDSC), bus de 4 bits et horloge de l'origine
+(4,3 Mo/s), disposition lue dans l'IDB (zone système de 68 Mo, volume de 207 Mo trouvé), et
+nos données déplacées après l'index de l'origine (`SAVE + 0x58000`), là où elles ne touchent
+ni aux firmwares ni au volume. La console de démarrage détaille le stockage et reste affichée
+en cas d'anomalie. Restent à essayer sur le vrai lecteur : lecture d'un morceau (DAC, I2S,
+cœur 1), carte microSD, Bluetooth ; l'USB n'est pas écrit.
 
 Premier essai proposé : le firmware de diagnostic `diag/` (`MINIDIAG.IMG`). Il n'utilise
 que la mise en route, l'écran et les boutons, et affiche le processeur, sa fréquence mesurée

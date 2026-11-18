@@ -234,6 +234,13 @@ impl Context {
         }
     }
 
+    /// Un long travail vient de finir (médiathèque) : les délais de veille repartent de
+    /// maintenant, sinon l'écran s'éteindrait aussitôt.
+    pub fn note_activity(&mut self) {
+        self.last_input = clock::now_ms();
+        self.last_use = self.last_input;
+    }
+
     /// Oublie la touche encore enfoncée : son relâchement ne doit pas compter pour
     /// l'écran qui s'ouvre.
     pub fn absorb_keys(&mut self) {

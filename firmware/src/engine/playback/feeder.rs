@@ -7,6 +7,9 @@ use super::ring::Ring;
 use echo_sdk::{audio, dma, interrupts};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
+/// Tours d'attente de la fin du bloc en cours (un bloc dure au plus quelques dizaines de ms).
+const RESET_WAIT_LIMIT: u32 = 20_000_000;
+
 const SAMPLES_PER_FRAME: usize = 2;
 
 /// Faux en pause : le bloc en cours finit, le suivant ne part pas.
@@ -72,7 +75,12 @@ pub fn played_frames() -> u32 {
 /// Laisse finir le bloc en cours, puis repart de zéro avec un anneau vide.
 pub fn reset() {
     pause();
-    while !idle() {}
+    // Borné : sur le vrai lecteur, un DMA qui ne finit jamais figerait tout ici.
+    for _ in 0..RESET_WAIT_LIMIT {
+        if idle() {
+            break;
+        }
+    }
     Ring.clear();
     PLAYED_FRAMES.store(0, Ordering::Relaxed);
 }

@@ -30,10 +30,13 @@ const ACODEC_PLL: u32 = 0x4009_0200;
 const PLL_STOPPED: u32 = 0x10;
 const PLL_RUNNING: u32 = 0x14;
 const PLL_LOAD: u32 = 4;
+const PLL_SETTLE_MS: u32 = 5;
 const CRU_I2S: u32 = 0x4018_0020;
 const CRU_DIVIDER_5: u32 = 0x007F_0004;
 
-const DMA_CHANNEL: u32 = 0;
+/// Canal et handshake du DMA vers l'I2S, ceux de l'origine.
+const DMA_CHANNEL: u32 = 5;
+const DMA_HANDSHAKE_I2S_TX: u32 = 2;
 
 /// Écritures de l'origine au lancement d'un morceau, avant la PLL audio (28,31 s dans le
 /// parcours de lecture) : horloges de l'I2S et de son DMA, source de l'horloge I2S, reset
@@ -64,6 +67,11 @@ fn set_pll(a: u32, b: u32, c: u32, d: u32) {
     reg::modify(ACODEC_PLL + 0x10, |v| (v & !0xF0) | d << 4);
     reg::write(ACODEC_PLL + 0x14, PLL_LOAD);
     reg::write(ACODEC_PLL + 0x14, 0);
+    // L'origine laisse la PLL se stabiliser avant d'en sortir l'horloge (`0x03051B9C`,
+    // attente de 5 ms). Sans cela, sur le vrai lecteur, le premier morceau après l'allumage
+    // grésillait du début à la fin, et le suivant était propre : partie de l'arrêt, la PLL
+    // donnait une horloge instable aux DAC au moment où on les règle.
+    crate::clock::delay_ms(PLL_SETTLE_MS);
     reg::write(ACODEC_PLL, PLL_RUNNING);
 }
 
@@ -122,7 +130,7 @@ pub fn start(rate: Rate) {
 
 /// Lance la lecture d'un tampon (deux mots par trame stéréo). Revient tout de suite, le DMA travaille seul.
 pub fn play(samples: &[u32]) {
-    dma::to_peripheral(DMA_CHANNEL, samples.as_ptr(), TXDR, samples.len() as u32);
+    dma::to_peripheral(DMA_CHANNEL, samples.as_ptr(), TXDR, samples.len() as u32, DMA_HANDSHAKE_I2S_TX);
 }
 
 static mut ON_FINISHED: Option<fn()> = None;
@@ -137,7 +145,13 @@ pub fn on_finished(action: fn()) {
 
 /// Interruption du DMA.
 pub(crate) unsafe extern "C" fn on_dma() {
+    interrupts::DMA_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     dma::acknowledge(DMA_CHANNEL);
+    // Garde-fou : une interruption reçue alors que le canal tourne encore (ligne pas encore
+    // retombée, par exemple) ne doit pas libérer le bloc en cours de lecture.
+    if dma::is_running(DMA_CHANNEL) {
+        return;
+    }
     if let Some(action) = core::ptr::read_volatile(core::ptr::addr_of!(ON_FINISHED)) {
         action();
     }

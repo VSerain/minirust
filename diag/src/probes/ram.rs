@@ -85,5 +85,8 @@ fn measure_zone(name: &'static str, base: u32, limit: u32) -> Zone {
 /// Mesure les deux zones de RAM connues.
 pub fn measure() -> [Zone; 2] {
     probe::precise_faults();
+    // La mise en route coupe l'horloge de la RAM du cœur 1 : sans elle, le vrai lecteur y
+    // lisait « 0 KO VIDE ». On l'alimente comme avant d'y copier un décodeur.
+    echo_sdk::core1::hold();
     ZONES.map(|(name, base, limit)| measure_zone(name, base, limit))
 }

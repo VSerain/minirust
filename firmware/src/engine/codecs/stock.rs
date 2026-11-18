@@ -10,6 +10,8 @@
 //!
 //! Le son est rendu en entiers 16 bits, ou 24 bits sur trois octets, gauche puis
 //! droite. Il faut le recopier avant le `DECODE` suivant.
+use core::sync::atomic::{AtomicU32, Ordering};
+use crate::engine::trace;
 use super::format::Format;
 use super::modules;
 use crate::engine::playback::sink::Sink;
@@ -78,8 +80,31 @@ const SECTORS_PER_PUMP: usize = 8;
 /// et non en passages de boucle : le cœur 0 dort pendant l'attente (chaque message du
 /// décodeur le réveille), au lieu de tourner à vide environ 1 ms par bloc.
 const DECODE_QUIET_MS: u32 = 2;
+
+/// Version `etapes` : où passe le temps d'un décodage. Durées en ms cumulées, depuis le
+/// dernier relevé : du `DECODE` envoyé à la réponse du cœur 1, et de la demande de fichier
+/// du cœur 1 à notre réponse.
+static DECODES: AtomicU32 = AtomicU32::new(0);
+static DECODE_MS: AtomicU32 = AtomicU32::new(0);
+static READS: AtomicU32 = AtomicU32::new(0);
+static READ_MS: AtomicU32 = AtomicU32::new(0);
+
+/// Décodages, leur durée moyenne en ms, demandes de fichier, leur durée moyenne en ms ;
+/// remis à zéro à chaque appel.
+pub fn take_timings() -> [u32; 4] {
+    let decodes = DECODES.swap(0, Ordering::Relaxed);
+    let decode_ms = DECODE_MS.swap(0, Ordering::Relaxed);
+    let reads = READS.swap(0, Ordering::Relaxed);
+    let read_ms = READ_MS.swap(0, Ordering::Relaxed);
+    [decodes, decode_ms / decodes.max(1), reads, read_ms / reads.max(1)]
+}
 const FRAMES_PER_PUMP: usize = 128;
 const START_TRIES: u32 = 40_000_000;
+/// Délai laissé au cœur 1 pour annoncer qu'il est prêt : il le fait en quelques ms.
+const READY_WAIT_MS: u32 = 2000;
+/// Octets surveillés sous la pile initiale du cœur 1, et le motif qu'on y écrit.
+const STACK_PROBE_BYTES: u32 = 64;
+const STACK_PATTERN: u32 = 0x5A5A_A5A5;
 /// Passages sans demande à attendre avant `OPEN`. Entre `FILE_INFO_DONE` et `OPEN`, le
 /// décodeur lit encore : le firmware d'origine ne lui rend rien, sans changer de position.
 const QUIET_PUMPS: u32 = 2000;
@@ -110,6 +135,9 @@ pub struct StockCodec {
     /// Moment (`clock::now_ms`) à partir duquel envoyer `DECODE`, quand le décodeur attend
     /// du travail ; repoussé tant qu'il lit le fichier.
     decode_at: Option<u32>,
+    /// Pour `take_timings` : quand le décodage et la demande de fichier en cours ont commencé.
+    decode_started: u32,
+    read_started: u32,
     /// Vrai entre `DECODE` et sa réponse : le décodeur ne doit pas être dérangé.
     decoding: bool,
     /// Saut demandé, envoyé dès que le décodeur est libre.
@@ -156,9 +184,12 @@ fn fill_info(format: Format, size: u32) -> u32 {
 impl StockCodec {
     /// Lance le décodeur et attend qu'il ait lu l'en-tête du fichier.
     pub fn open(format: Format, file: File, volume: &mut Volume) -> Option<StockCodec> {
+        trace::step("ARRET DU COEUR 1");
         core1::hold();
         mailbox::reset();
+        trace::step("COPIE DU DECODEUR");
         if !modules::load(format.stock_id()) {
+            trace::step("DECODEUR ILLISIBLE");
             return None;
         }
         let mut codec = StockCodec {
@@ -169,6 +200,8 @@ impl StockCodec {
             closed: false,
             decode_at: Some(quiet_until()),
             decoding: false,
+            decode_started: 0,
+            read_started: 0,
             seek_to: None,
             seeking: false,
             waiting: None,
@@ -179,15 +212,39 @@ impl StockCodec {
             bitrate: 0,
             duration_ms: 0,
         };
+        // Version `etapes` : un motif sous la pile initiale du cœur 1 dira s'il a tourné.
+        let stack = unsafe { core::ptr::read_volatile(core1::CODE as *const u32) };
+        let probe = (stack.wrapping_sub(STACK_PROBE_BYTES)..stack).step_by(4);
+        if trace::enabled() && (core1::CODE..core1::CODE + core1::RAM_BYTES as u32).contains(&stack.wrapping_sub(4)) {
+            for at in probe.clone() {
+                unsafe { core::ptr::write_volatile(at as *mut u32, STACK_PATTERN) };
+            }
+        }
+        trace::step("DEMARRAGE DU COEUR 1");
         core1::release();
-        codec.wait_ready()?;
+        trace::step("ATTENTE DU COEUR 1");
+        if codec.wait_ready().is_none() {
+            let touched = if (core1::CODE..core1::CODE + core1::RAM_BYTES as u32).contains(&stack.wrapping_sub(4)) {
+                probe.filter(|at| unsafe { core::ptr::read_volatile(*at as *const u32) } != STACK_PATTERN).count() as u32
+            } else {
+                u32::MAX
+            };
+            trace::report("COEUR 1 MUET", &[modules::copy_errors(), touched, mailbox::status_to_core0(), mailbox::status_to_core1()]);
+            return None;
+        }
         mailbox::send(CHANNEL_FILE, FILE_INFO, fill_info(format, codec.file.size()));
-        codec.wait_opened(volume)?;
+        trace::step("OUVERTURE PAR LE DECODEUR");
+        if codec.wait_opened(volume).is_none() {
+            trace::step("DECODEUR : OUVERTURE ECHOUEE");
+            return None;
+        }
+        trace::step("DECODEUR OUVERT");
         Some(codec)
     }
 
     fn wait_ready(&self) -> Option<()> {
-        for _ in 0..START_TRIES {
+        let start = clock::now_ms();
+        while clock::now_ms().wrapping_sub(start) < READY_WAIT_MS {
             if let Some((CONTROL_READY, _)) = mailbox::receive(CHANNEL_CONTROL) {
                 return Some(());
             }
@@ -236,6 +293,7 @@ impl StockCodec {
                 }
                 Some((READ, request)) => {
                     self.quiet = self.quiet.map(|_| QUIET_PUMPS);
+                    self.read_started = clock::now_ms();
                     self.transfer = Some(Transfer {
                         request,
                         target: word(request + REQUEST_BUFFER),
@@ -272,6 +330,8 @@ impl StockCodec {
             if count == 0 || transfer.left == 0 {
                 set_word(transfer.request + REQUEST_LENGTH, self.file.position(transfer.cursor));
                 mailbox::send(CHANNEL_FILE, READ_DONE, transfer.done);
+                READS.fetch_add(1, Ordering::Relaxed);
+                READ_MS.fetch_add(clock::now_ms().wrapping_sub(self.read_started), Ordering::Relaxed);
                 self.transfer = None;
                 // Le décodeur doit avoir traité cette réponse avant de recevoir `OPEN`.
                 self.quiet = self.quiet.map(|_| QUIET_PUMPS);
@@ -313,15 +373,19 @@ impl StockCodec {
         }
     }
 
-    fn count_down_to_decode(&mut self) {
+    fn count_down_to_decode(&mut self, sink: &Sink) {
         let Some(at) = self.decode_at else { return };
         if self.transfer.is_some() {
             self.decode_at = Some(quiet_until());
             return;
         }
-        if clock::now_ms().wrapping_sub(at) as i32 >= 0 {
+        // Peu d'avance : on relance sans attendre. Sur le vrai lecteur, attendre ici laissait
+        // le cœur 1 inactif entre deux trames, et le son se hachait.
+        let low = sink.free_frames() > sink.capacity_frames() / 2;
+        if low || clock::now_ms().wrapping_sub(at) as i32 >= 0 {
             self.decode_at = None;
             self.decoding = true;
+            self.decode_started = clock::now_ms();
             mailbox::send(CHANNEL_DECODE, DECODE, 0);
         }
     }
@@ -351,6 +415,8 @@ impl StockCodec {
         match mailbox::receive(CHANNEL_DECODE) {
             Some((DECODED, result)) => {
                 self.decoding = false;
+                DECODES.fetch_add(1, Ordering::Relaxed);
+                DECODE_MS.fetch_add(clock::now_ms().wrapping_sub(self.decode_started), Ordering::Relaxed);
                 self.waiting = Some(result);
                 // Certains décodeurs ne connaissent le débit qu'après la première trame.
                 if self.bitrate == 0 {
@@ -371,16 +437,17 @@ impl StockCodec {
         if self.seek_to.is_none() {
             self.take_block(sink);
         }
-        self.count_down_to_decode();
+        self.count_down_to_decode(sink);
     }
 
     /// Vrai si `pump` a quelque chose à faire sans attendre le décodeur ni la sortie.
     pub fn busy(&self, sink: &Sink) -> bool {
-        // L'attente avant `DECODE` n'occupe pas : le cœur 0 peut dormir jusqu'au prochain
-        // message ou tic d'horloge.
+        // L'attente avant `DECODE` n'occupe pas quand il y a de l'avance : le cœur 0 peut
+        // dormir jusqu'au prochain message ou tic d'horloge. Sans avance, elle n'a pas lieu.
         self.transfer.is_some()
             || self.seek_to.is_some()
             || (self.waiting.is_some() && sink.free_frames() != 0)
+            || (self.decode_at.is_some() && sink.free_frames() > sink.capacity_frames() / 2)
     }
 
     pub fn finished(&self) -> bool {

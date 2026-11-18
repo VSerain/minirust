@@ -12,14 +12,18 @@ use core::sync::atomic::{AtomicU8, Ordering};
 
 const BASE: u32 = 0x6007_0000;
 const CON: u32 = BASE;
-const TIMING: u32 = BASE + 0x08;
+/// Durées des phases d'une écriture sur le bus de l'écran, comptées en cycles d'horloge :
+/// à changer avec l'horloge du cœur (`board::CoreClock`).
+pub(crate) const TIMING: u32 = BASE + 0x08;
 const COMMAND: u32 = BASE + 0x28;
 const DATA: u32 = BASE + 0x2C;
-const TIMING_VALUE: u32 = 0x1041;
 const CON_BYTES: u32 = 0x800;
 const CON_PIXELS: u32 = 0x002;
 /// La zone visible commence à cette ligne de la mémoire de l'écran.
 const FIRST_ROW: u16 = 35;
+/// Registre de contrôle auxiliaire du Cortex-M3, et son bit DISDEFWBUF.
+const ACTLR: u32 = 0xE000_E008;
+const DISABLE_WRITE_BUFFER: u32 = 1 << 1;
 
 pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 170;
@@ -78,13 +82,19 @@ const PANEL_PINS: &[(u32, u32)] = &[
 const PANEL_OUTPUTS: [(Pin, bool); 4] = [(Pin::new(0, 24), true), (Pin::new(0, 25), true), (Pin::new(0, 15), false), (Pin::new(2, 9), false)];
 
 pub fn init() {
+    // Sur le vrai lecteur, avec le tampon d'écriture du cœur, des pixels se perdaient : le
+    // texte dessiné avant le test de RAM du diagnostic (qui coupe ce tampon) n'en gardait que
+    // des bribes, celui dessiné après était parfait. Sans tampon, chaque écriture attend que
+    // le bus de l'écran l'accepte. Coût : les écritures en mémoire attendent aussi, ce qui
+    // ralentit un peu le cœur 0. L'émulateur ne perd rien et ne le montre pas.
+    reg::modify(ACTLR, |value| value | DISABLE_WRITE_BUFFER);
     for (pin, high) in PANEL_OUTPUTS {
         pin.output(high);
     }
     for (address, value) in PANEL_PINS {
         reg::write(*address, *value);
     }
-    reg::write(TIMING, TIMING_VALUE);
+    reg::write(TIMING, crate::board::CLOCK_96_MHZ.screen_timing);
     command(0x11, &[]);
     clock::delay_ms(120);
     for (c, params) in INIT {

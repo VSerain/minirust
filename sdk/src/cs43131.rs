@@ -20,7 +20,14 @@ const OUTPUT: Pin = Pin::new(1, 4);
 const GRF_OUTPUT_PIN: u32 = 0x5001_0020;
 const OUTPUT_PIN_GPIO: u32 = 0x0300_0000;
 const OUTPUT_DELAY_MS: u32 = 54;
+/// GPIO2.14 : haute depuis le démarrage du lecteur. L'origine la baisse ~58 ms pendant le
+/// lancement du premier flux, et la remonte juste après avoir baissé `STARTUP` : sans doute
+/// une sourdine de la sortie casque contre le claquement de mise en route. Rôle à confirmer.
+const QUIET: Pin = Pin::new(2, 14);
+const QUIET_MS: u32 = 58;
 const RESET_PULSES: u32 = 1;
+const POWER_PAUSE_MS: u32 = 54;
+const AMPLIFIER_PAUSE_MS: u32 = 8;
 /// L'origine attend 1,4 ms, 0,6 ms puis 5,4 ms entre ces étapes ; 10 ms laissent de la marge.
 const RESET_MS: u32 = 10;
 
@@ -101,14 +108,12 @@ const INIT: &[(u32, u8, u8)] = &[
     (0x020000, 0xA6, 0xA6),
     (0x080032, 0x00, 0x00),
     (0x010010, 0x00, 0x00),
-    (0x05000A, 0x07, 0x0F),
-    (0x05000B, 0x07, 0x0F),
-    (0x01000B, 0x01, 0x01),
-    (0x090001, 0x69, 0x69),
-    (0x090002, 0x69, 0x69),
-    (0x05000A, 0x07, 0x0F),
-    (0x05000B, 0x07, 0x0F),
 ];
+
+/// Réglages que l'origine écrit une fois l'horloge audio en route (`start_output`).
+const SERIAL_PORT: &[(u32, u8, u8)] = &[(0x05000A, 0x07, 0x0F), (0x05000B, 0x07, 0x0F)];
+/// Volume d'attente de l'origine, avant le vrai volume.
+const START_ATTENUATION: u8 = 0x69;
 
 /// Met les deux puces en route et sort leur reset, dans l'ordre du firmware d'origine.
 fn power_on() {
@@ -136,12 +141,48 @@ pub fn init() -> Result<(), Error> {
     for (map, left, right) in INIT {
         write(LEFT, *map, *left)?;
         write(RIGHT, *map, *right)?;
+        clock::delay_ms(pause_after(*map, *left));
     }
     clock::delay_ms(OUTPUT_DELAY_MS);
     OUTPUT.set(true);
-    // Comme l'origine au démarrage du flux, avant le volume.
-    STARTUP.set(false);
     Ok(())
+}
+
+/// Fin de la mise en route, à appeler une fois l'horloge audio (PLL et I2S) lancée depuis
+/// quelques dizaines de ms : l'origine règle la fréquence et le port série des puces
+/// horloge en marche, puis lâche `STARTUP` sous la sourdine `QUIET`. Nous lancions le son
+/// avant l'horloge : claquement, et premier morceau parfois abîmé sur le vrai lecteur.
+pub fn start_output(rate_code: u8) -> Result<(), Error> {
+    let both = |map: u32, left: u8, right: u8| -> Result<(), Error> {
+        write(LEFT, map, left)?;
+        write(RIGHT, map, right)
+    };
+    for (map, left, right) in SERIAL_PORT {
+        both(*map, *left, *right)?;
+    }
+    set_rate(rate_code)?;
+    set_volume(LEFT, START_ATTENUATION)?;
+    set_volume(RIGHT, START_ATTENUATION)?;
+    QUIET.output(false);
+    for (map, left, right) in SERIAL_PORT {
+        both(*map, *left, *right)?;
+    }
+    clock::delay_ms(QUIET_MS);
+    STARTUP.set(false);
+    QUIET.output(true);
+    Ok(())
+}
+
+/// Pauses de l'origine dans la table (relevées sur MINIV400 au premier morceau) : 54 ms
+/// après chaque écriture de `0x0B0000`, 7,3 ms après la mise en route de l'ampli casque
+/// (`0x020000 = 0xA6`). Sans elles, sur le vrai lecteur, le premier morceau après
+/// l'allumage grésillait, les suivants (DAC déjà réglés) étaient propres.
+fn pause_after(map: u32, value: u8) -> u32 {
+    match (map, value) {
+        (0x0B0000, _) => POWER_PAUSE_MS,
+        (0x020000, 0xA6) => AMPLIFIER_PAUSE_MS,
+        _ => 0,
+    }
 }
 
 /// Écrit un registre, désigné par son adresse MAP de 24 bits.
@@ -170,6 +211,9 @@ pub fn mute() -> Result<(), Error> {
 }
 
 /// Règle les deux voies avec un écart de `balance` pas (positif : favorise la droite).
+///
+/// Essai sur le vrai lecteur (balance vers L : son plus fort à droite avec l'inverse) : la
+/// puce `LEFT` (0x60) sort l'oreille gauche. Une balance vers la droite l'atténue donc.
 pub fn set_volume_balance(attenuation: u8, balance: i8) -> Result<(), Error> {
     let left = attenuation.saturating_add(balance.max(0) as u8);
     let right = attenuation.saturating_add((-balance.max(i8::MIN + 1)).max(0) as u8);

@@ -3,7 +3,21 @@
 //! Il vit au-dessus des écrans : comme sur le firmware d'origine, la musique continue
 //! pendant qu'on parcourt les menus. Chaque écran le fait avancer sans le savoir, en
 //! attendant une touche (`ui::context`).
+/// Cœur à 232 MHz pendant la lecture, 96 sinon, comme l'origine. Sur le vrai lecteur, à
+/// 96 MHz le cœur 1 met 22 ms à décoder une trame MP3 de 26 ms : sans marge, le son se
+/// hachait. Seulement sur le 512 Mo, dont l'horloge de stockage à 232 MHz est connue.
+fn set_speed(fast: bool) {
+    if !echo_sdk::mmc::internal_is_sd_nand() {
+        return;
+    }
+    clock::set_core_clock(if fast { &echo_sdk::board::CLOCK_232_MHZ } else { &echo_sdk::board::CLOCK_96_MHZ });
+    echo_sdk::mmc::follow_core_clock();
+}
+
+/// Temps d'affilée que `tick` peut donner au son, en ms.
+const PUMP_BUDGET_MS: u32 = 8;
 use super::feeder;
+use echo_sdk::clock;
 use super::output;
 use super::playlist;
 use super::stream::Stream;
@@ -217,6 +231,7 @@ impl Player {
         self.close();
         self.paused = false;
         self.unreadable = false;
+        set_speed(true);
         for _ in 0..self.count {
             let track = queued(self.index);
             let opened = drives.volume(track.drive).map_or(false, |volume| self.open(volume, settings));
@@ -236,6 +251,7 @@ impl Player {
             self.unreadable = true;
             self.index = if backward { (self.index + self.count - 1) % self.count } else { (self.index + 1) % self.count };
         }
+        set_speed(false);
     }
 
     fn close(&mut self) {
@@ -318,6 +334,7 @@ impl Player {
     pub fn stop(&mut self) {
         self.close();
         self.serial = self.serial.wrapping_add(1);
+        set_speed(false);
     }
 
     /// Fait avancer la lecture. À appeler sans cesse, et enchaîne les morceaux.
@@ -328,7 +345,15 @@ impl Player {
         }
         let Some(stream) = &mut self.stream else { return };
         let Some(volume) = drives.volume(queued(self.index).drive) else { return self.stop() };
-        if stream.pump(volume, self.paused || self.held) {
+        // Tant qu'il y a du travail, on enchaîne : sur le vrai lecteur, l'interface ne rend la
+        // main que toutes les dizaines de ms, et un seul passage par tour hachait le son.
+        // Borné pour que les touches restent réactives.
+        let start = clock::now_ms();
+        let mut playing = stream.pump(volume, self.paused || self.held);
+        while playing && stream.busy() && clock::now_ms().wrapping_sub(start) < PUMP_BUDGET_MS {
+            playing = stream.pump(volume, self.paused || self.held);
+        }
+        if playing {
             return;
         }
         match playlist::after_track(self.index, self.count, playlist::mode(settings)) {

@@ -49,6 +49,11 @@ impl Ring {
         CAPACITY - self.len()
     }
 
+    /// Échantillons que l'anneau peut tenir.
+    pub fn capacity(&self) -> usize {
+        CAPACITY
+    }
+
     /// À n'appeler que s'il reste de la place, voir `free`.
     #[inline]
     pub fn push(&mut self, sample: u32) {

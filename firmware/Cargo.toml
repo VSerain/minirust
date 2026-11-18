@@ -10,6 +10,10 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+# Étapes du lancement d'un morceau écrites en bas de l'écran : etapes/MINIRUST.IMG.
+etapes = []
+
 [dependencies]
 echo-sdk = { path = "../sdk" }
 

@@ -11,6 +11,9 @@ pub const I2C1: u32 = 0x4005_0000;
 const CON: u32 = 0x00;
 const CLOCK_DIVIDER: u32 = 0x04;
 const I2C0_DIVIDER: u32 = 0x0008_0007;
+/// Diviseur de l'origine à 232 MHz, et le seuil au-delà duquel il s'applique.
+const I2C0_DIVIDER_FAST: u32 = 0x0009_0008;
+const FAST_CORE_HZ: u32 = 150_000_000;
 const CRU_GATES: u32 = 0x4018_00A0;
 const I2C0_CLOCK_ON: u32 = 0x0008_0000;
 const CRU_RESET: u32 = 0x4018_00C4;
@@ -69,7 +72,9 @@ pub fn setup_i2c0() {
     reg::write(GRF_I2C0_SELECT, GRF_I2C0_VALUE);
     reg::write(GRF_I2C0_PINS, GRF_I2C0_SDA);
     reg::write(GRF_I2C0_PINS, GRF_I2C0_SCL);
-    reg::write(I2C0 + CLOCK_DIVIDER, I2C0_DIVIDER);
+    // L'origine règle ce diviseur selon l'horloge du cœur : 96 MHz, ou 232 en lecture.
+    let divider = if crate::clock::core_hz() > FAST_CORE_HZ { I2C0_DIVIDER_FAST } else { I2C0_DIVIDER };
+    reg::write(I2C0 + CLOCK_DIVIDER, divider);
 }
 
 /// Relie I2C1 à ses broches et règle son horloge, comme le firmware d'origine.

@@ -12,11 +12,13 @@
 #![no_std]
 #![no_main]
 
+#[cfg(feature = "etapes")]
+mod marks;
 mod probes;
 mod screen;
 
 use echo_sdk::keys::{self, Key};
-use echo_sdk::{backlight, board, clock, display, interrupts, power, uart};
+use echo_sdk::{backlight, board, clock, display, interrupts, power, startup, uart};
 use screen::report;
 
 const STACK_TOP: u32 = 0x0307_A000;
@@ -32,6 +34,13 @@ unsafe impl Sync for EntryVector {}
 #[used]
 #[link_section = ".entry"]
 static ENTRY: EntryVector = EntryVector(STACK_TOP, start);
+
+/// La même paire au tout début du code, à 0x03050000. L'origine en a une aussi à cet
+/// endroit : on ne sait pas laquelle des deux la vraie boot ROM lit (l'émulateur prend celle
+/// des données), donc on fournit les deux.
+#[used]
+#[link_section = ".vectors"]
+static CODE_ENTRY: EntryVector = EntryVector(STACK_TOP, start);
 
 /// Attend que le bouton marche, tenu pour allumer, soit relâché ; puis l'éteint sur un
 /// appui long.
@@ -73,7 +82,18 @@ fn run() -> ! {
 /// Première fonction exécutée par le firmware.
 #[no_mangle]
 unsafe extern "C" fn start() -> ! {
+    // Le chargeur laisse interruptions, SysTick et BSS dans leur état : on reprend la main.
+    startup::take_over();
     power::hold();
+    // Avant `board::init`, le cœur tourne encore aux 24 MHz laissés par la boot ROM.
+    #[cfg(feature = "etapes")]
+    {
+        marks::open_clocks();
+        marks::reached(1, 24);
+        // Repères 2 à 8 à l'intérieur de la mise en route de la carte.
+        board::init_marked(marks::reached);
+    }
+    #[cfg(not(feature = "etapes"))]
     board::init();
     run()
 }

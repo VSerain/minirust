@@ -19,3 +19,5 @@ pub mod playback;
 pub mod storage;
 pub mod tags;
 pub mod time;
+#[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+pub mod trace;

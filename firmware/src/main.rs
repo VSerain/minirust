@@ -16,7 +16,7 @@ mod engine;
 mod resources;
 mod ui;
 
-use echo_sdk::{backlight, board, clock, display, interrupts, power, uart};
+use echo_sdk::{backlight, board, clock, display, interrupts, power, startup, uart};
 use engine::storage::drives::Drives;
 use ui::context::Context;
 use ui::screens::boot::BootLog;
@@ -35,6 +35,13 @@ unsafe impl Sync for EntryVector {}
 #[link_section = ".entry"]
 static ENTRY: EntryVector = EntryVector(STACK_TOP, start);
 
+/// La même paire au tout début du code, à 0x03050000. L'origine en a une aussi à cet
+/// endroit : on ne sait pas laquelle des deux la vraie boot ROM lit (l'émulateur prend celle
+/// des données), donc on fournit les deux.
+#[used]
+#[link_section = ".vectors"]
+static CODE_ENTRY: EntryVector = EntryVector(STACK_TOP, start);
+
 fn run() -> ! {
     interrupts::start();
     clock::start();
@@ -42,6 +49,11 @@ fn run() -> ! {
     // tourne et que le souci vient de l'écran.
     backlight::on(DIAGNOSTIC_LEVEL);
     display::init();
+    // Dès que l'écran marche, une faute s'y affiche au lieu de figer le lecteur.
+    echo_sdk::probe::on_crash(ui::screens::crash::fault);
+    // Version de diagnostic : chaque étape du lancement d'un morceau s'écrit en bas.
+    #[cfg(feature = "etapes")]
+    engine::trace::show_with(ui::components::step_line::draw, ui::components::step_line::draw_values, ui::components::step_line::draw_status);
     uart::write_str("echo-firmware: demarrage\n");
 
     // Chaque étape s'écrit à l'écran dès qu'elle est finie, sans rien attendre.
@@ -85,13 +97,15 @@ fn run() -> ! {
 /// Première fonction exécutée par le firmware.
 #[no_mangle]
 unsafe extern "C" fn start() -> ! {
+    // Le chargeur laisse interruptions, SysTick et BSS dans leur état : on reprend la main.
+    startup::take_over();
     power::hold();
     board::init();
     run()
 }
 
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
+fn panic(info: &core::panic::PanicInfo) -> ! {
     uart::write_str("echo-firmware: panic\n");
-    loop {}
+    ui::screens::crash::panic(info)
 }

@@ -7,15 +7,15 @@
 //!   et genre ;
 //! - un secteur par groupe : son nom et sa place dans la liste groupée.
 use crate::engine::storage::drives::{Drive, Drives};
+use crate::engine::storage::layout;
 use crate::resources::texts::Label;
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use echo_sdk::mmc::SECTOR;
 
 pub const MAX_TRACKS: usize = 4096;
 pub const MAX_GROUPS: usize = 1024;
 
-/// Dans la zone que l'émulateur web sauvegarde en continu : la médiathèque survit ainsi à un
-/// simple rechargement de la page.
-const HEADER_LBA: u32 = 0x30000;
+/// Secteurs relatifs au début de nos données (`layout::private_base`), après les réglages.
+const HEADER_LBA: u32 = 0x10;
 const TRACKS_LBA: u32 = HEADER_LBA + 1;
 const ORDERS_LBA: u32 = TRACKS_LBA + MAX_TRACKS as u32;
 const ORDER_SECTORS: u32 = (MAX_TRACKS * 2 / SECTOR) as u32;
@@ -23,6 +23,7 @@ const GROUPS_LBA: u32 = ORDERS_LBA + 4 * ORDER_SECTORS;
 /// Les listes `.m3u`, après les groupes des trois classements.
 const PLAYLISTS_LBA: u32 = GROUPS_LBA + 3 * MAX_GROUPS as u32;
 pub const MAX_PLAYLISTS: usize = 256;
+const _: () = assert!(PLAYLISTS_LBA + MAX_PLAYLISTS as u32 <= layout::PRIVATE_SECTORS);
 /// Changé quand le contenu de la base change de sens : l'ancienne est alors refaite.
 const MAGIC: &[u8; 4] = b"ELI2";
 const ID_BYTES: usize = 2;
@@ -38,10 +39,6 @@ const ALBUM_AT: usize = ARTIST_AT + ARTIST_CHARS * 2;
 const GENRE_AT: usize = ALBUM_AT + ALBUM_CHARS * 2;
 const GROUP_NAME_AT: usize = 8;
 const GROUP_NAME_CHARS: usize = 96;
-
-fn host() -> Host {
-    Host { base: EMMC }
-}
 
 /// Où trouver un fichier : le support, son dossier, et sa position dedans.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,12 +115,16 @@ impl Track {
         store(&mut s, ARTIST_AT, ARTIST_CHARS, &self.artist);
         store(&mut s, ALBUM_AT, ALBUM_CHARS, &self.album);
         store(&mut s, GENRE_AT, GENRE_CHARS, &self.genre);
-        let _ = host().write(TRACKS_LBA + id as u32, &s);
+        if layout::write_private(TRACKS_LBA + id as u32, &s).is_err() {
+            // Commande en échec (152 : données d'une écriture), puis 0 sans réponse, 1 délai.
+            let (command, kind) = echo_sdk::mmc::last_failure().map_or((0, 9), |(c, e)| (c, (e != echo_sdk::mmc::Error::NoResponse) as u32));
+            crate::engine::trace::status("ECRITURE EN ECHEC, PISTE CMD ERR", &[id as u32, command, kind]);
+        }
     }
 
     pub fn read(id: usize) -> Option<Track> {
         let mut s = [0u8; SECTOR];
-        host().read(TRACKS_LBA + id as u32, &mut s).ok()?;
+        layout::read_private(TRACKS_LBA + id as u32, &mut s).ok()?;
         let word = |at: usize| u32::from_le_bytes([s[at], s[at + 1], s[at + 2], s[at + 3]]);
         Some(Track {
             place: TrackRef {
@@ -167,12 +168,12 @@ impl Group {
         s[0..2].copy_from_slice(&(self.first as u16).to_le_bytes());
         s[2..4].copy_from_slice(&(self.count as u16).to_le_bytes());
         store(&mut s, GROUP_NAME_AT, GROUP_NAME_CHARS, &self.name);
-        let _ = host().write(Group::lba(order, index), &s);
+        let _ = layout::write_private(Group::lba(order, index), &s);
     }
 
     pub fn read(order: Order, index: usize) -> Option<Group> {
         let mut s = [0u8; SECTOR];
-        host().read(Group::lba(order, index), &mut s).ok()?;
+        layout::read_private(Group::lba(order, index), &mut s).ok()?;
         Some(Group {
             first: u16::from_le_bytes([s[0], s[1]]) as usize,
             count: u16::from_le_bytes([s[2], s[3]]) as usize,
@@ -195,12 +196,12 @@ impl Playlist {
         s[4..8].copy_from_slice(&self.place.folder.to_le_bytes());
         s[8..12].copy_from_slice(&self.place.offset.to_le_bytes());
         store(&mut s, NAME_AT, NAME_CHARS, &self.name);
-        let _ = host().write(PLAYLISTS_LBA + index as u32, &s);
+        let _ = layout::write_private(PLAYLISTS_LBA + index as u32, &s);
     }
 
     pub fn read(index: usize) -> Option<Playlist> {
         let mut s = [0u8; SECTOR];
-        host().read(PLAYLISTS_LBA + index as u32, &mut s).ok()?;
+        layout::read_private(PLAYLISTS_LBA + index as u32, &mut s).ok()?;
         let word = |at: usize| u32::from_le_bytes([s[at], s[at + 1], s[at + 2], s[at + 3]]);
         let drive = if s[0] == Drive::Card as u8 { Drive::Card } else { Drive::Internal };
         Some(Playlist { place: TrackRef { drive, folder: word(4), offset: word(8) }, name: fetch(&s, NAME_AT, NAME_CHARS) })
@@ -211,7 +212,7 @@ impl Playlist {
 pub fn track_at(order: Order, position: usize) -> Option<usize> {
     let mut s = [0u8; SECTOR];
     let lba = ORDERS_LBA + order.rank() * ORDER_SECTORS + (position / IDS_PER_SECTOR) as u32;
-    host().read(lba, &mut s).ok()?;
+    layout::read_private(lba, &mut s).ok()?;
     let at = position % IDS_PER_SECTOR * ID_BYTES;
     Some(u16::from_le_bytes([s[at], s[at + 1]]) as usize)
 }
@@ -225,13 +226,13 @@ pub fn write_order(order: Order, ids: impl Iterator<Item = u16>) {
         s[filled * ID_BYTES..(filled + 1) * ID_BYTES].copy_from_slice(&id.to_le_bytes());
         filled += 1;
         if filled == IDS_PER_SECTOR {
-            let _ = host().write(lba, &s);
+            let _ = layout::write_private(lba, &s);
             lba += 1;
             filled = 0;
         }
     }
     if filled != 0 {
-        let _ = host().write(lba, &s);
+        let _ = layout::write_private(lba, &s);
     }
 }
 
@@ -251,7 +252,7 @@ pub struct Header {
 impl Header {
     pub fn load() -> Header {
         let mut s = [0u8; SECTOR];
-        if host().read(HEADER_LBA, &mut s).is_err() || &s[..4] != MAGIC {
+        if layout::read_private(HEADER_LBA, &mut s).is_err() || &s[..4] != MAGIC {
             return Header::default();
         }
         let half = |at: usize| u16::from_le_bytes([s[at], s[at + 1]]) as usize;
@@ -259,13 +260,10 @@ impl Header {
         Header { tracks: half(4), artists: half(6), albums: half(8), genres: half(10), playlists: half(20), signatures: [word(12), word(16)] }
     }
 
-    /// Vrai si le contenu d'un support a changé depuis la mise à jour. Une carte retirée ne
-    /// compte pas : ses morceaux sont simplement passés.
+    /// Vrai si le contenu d'un support a changé depuis la mise à jour. Une carte retirée
+    /// compte aussi (empreinte 0) : ses morceaux, devenus injouables, quittent la médiathèque.
     pub fn is_outdated(&self, drives: &mut Drives) -> bool {
-        [Drive::Internal, Drive::Card].into_iter().any(|drive| {
-            let (stored, now) = (self.signatures[drive as usize], drives.signature(drive));
-            now != 0 && stored != now
-        })
+        [Drive::Internal, Drive::Card].into_iter().any(|drive| self.signatures[drive as usize] != drives.signature(drive))
     }
 
     pub fn save(&self) {
@@ -276,7 +274,7 @@ impl Header {
         }
         s[12..16].copy_from_slice(&self.signatures[0].to_le_bytes());
         s[16..20].copy_from_slice(&self.signatures[1].to_le_bytes());
-        let _ = host().write(HEADER_LBA, &s);
+        let _ = layout::write_private(HEADER_LBA, &s);
     }
 
     pub fn groups(&self, order: Order) -> usize {

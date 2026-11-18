@@ -4,10 +4,12 @@
 //! déjà été écrit : sinon, on part des valeurs par défaut.
 use crate::engine::time::DEFAULT_SECONDS;
 use super::drives::Drive;
+use super::layout;
 use crate::resources::texts::{self, Label};
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use echo_sdk::mmc::SECTOR;
 
-const LBA: u32 = 0x41000;
+/// Secteur des réglages, dans nos données (`layout`).
+const LBA: u32 = 0;
 const MAGIC: &[u8; 4] = b"ERST";
 const DEFAULT_VOLUME: u8 = 30;
 pub const MAX_VOLUME: u8 = 120;
@@ -176,8 +178,7 @@ fn write_origin(s: &mut [u8; SECTOR], origin: Origin) {
 impl Settings {
     pub fn load() -> Settings {
         let mut s = [0u8; SECTOR];
-        let host = Host { base: EMMC };
-        if host.read(LBA, &mut s).is_ok() && &s[..4] == MAGIC {
+        if layout::read_private(LBA, &mut s).is_ok() && &s[..4] == MAGIC {
             let drive = match s[6] {
                 TRACK_INTERNAL => Some(Drive::Internal),
                 TRACK_CARD => Some(Drive::Card),
@@ -262,7 +263,7 @@ impl Settings {
         for (at, band) in self.custom_eq.iter().enumerate() {
             s[CUSTOM_EQ_AT + at] = *band as u8;
         }
-        let _ = Host { base: EMMC }.write(LBA, &s);
+        let _ = layout::write_private(LBA, &s);
     }
 
     /// Atténuation DAC : niveau 30 = 0x5F et niveau 15 = 0x6E sur le firmware d'origine.

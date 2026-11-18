@@ -14,11 +14,22 @@ const POWER_HOLD: u32 = 1 << 6;
 const PLL_CONTROL: u32 = 0x4018_0004;
 const PLL_LOCKED: u32 = 1 << 10;
 const PLL_POLL_LIMIT: u32 = 1_000_000;
+/// Sélection de l'horloge du cœur : bit 0 à 1, la PLL ; à 0, le quartz.
+const CLOCK_SOURCE: u32 = 0x4018_0010;
+const CLOCK_DIVIDERS: u32 = 0x4018_0014;
+const CLOCK_MUX: u32 = 0x4018_0018;
+const PLL_FEEDBACK: u32 = 0x4018_0000;
+const PLL_EXTRA: u32 = 0x4018_0008;
+const GRF_MEMORY_TIMING: u32 = 0x5001_00C4;
+/// Ce que l'origine écrit pour revenir au quartz (relevé à `0x030522D2` dans MINIV400).
+const LEAVE_PLL: [(u32, u32); 3] = [(CLOCK_SOURCE, 0x0001_0000), (CLOCK_DIVIDERS, 0xFFFF_0000), (CLOCK_MUX, 0x0300_0000)];
 
 enum Step {
     Write(u32, u32),
     /// Attend que la PLL soit verrouillée.
     WaitPll,
+    /// Si le cœur tourne sur la PLL, le ramène sur le quartz de 24 MHz avant d'y toucher.
+    LeavePll,
 }
 
 const SEQUENCE: &[Step] = &[
@@ -59,6 +70,10 @@ const SEQUENCE: &[Step] = &[
     Step::Write(0x4018009C, 0xFFFF4000),
     Step::Write(0x401800A0, 0xFFFFFCFE),
     Step::Write(0x401800A4, 0x01FF0004),
+    // L'origine teste d'abord la source du cœur : le chargeur le laisse sur la PLL, qu'on
+    // ne peut pas éteindre sous ses pieds. L'émulateur partait du quartz, d'où l'oubli : le
+    // vrai lecteur se figeait ici.
+    Step::LeavePll,
     Step::Write(0x40180004, 0x80008000),
     Step::Write(0x40180004, 0x40004000),
     Step::Write(0x40180008, 0x08000000),
@@ -214,16 +229,46 @@ const SEQUENCE: &[Step] = &[
     Step::Write(0x401800C0, 0x20000000),
 ];
 
+/// Repères de `init_marked` : après combien de pas de `SEQUENCE`, et quel numéro.
+/// 0 pas : juste après la nourriture du chien de garde. Puis broches et GRF (24 pas), resets
+/// (28), portes d'horloge (37), retour au quartz, réglage de la PLL et son attente (46), la
+/// moitié du reste, la fin.
+const MARKS: &[(usize, u32)] = &[(0, 2), (24, 3), (28, 4), (37, 5), (46, 6), (121, 7), (usize::MAX, 8)];
+/// Pas de `SEQUENCE` après lequel la PLL est verrouillée : le cœur ne tourne plus à 24 MHz.
+const PLL_DONE: usize = 46;
+
 /// À appeler tout de suite après `power::hold`, avant tout autre périphérique.
 pub fn init() {
+    init_marked(|_, _| {});
+}
+
+/// `init`, en appelant `mark(numéro, MHz du cœur)` aux points de `MARKS` : pour savoir, sur un
+/// vrai lecteur sans écran, jusqu'où la mise en route est allée (`diag`, fonction `etapes`).
+pub fn init_marked(mark: impl Fn(u32, u32)) {
     // Avant la séquence : jusqu'au premier tic d'horloge, rien d'autre ne le relance.
     crate::watchdog::feed();
-    for step in SEQUENCE {
+    let mhz = |done: usize| if done >= PLL_DONE { crate::clock::core_hz() / 1_000_000 } else { 24 };
+    let mark_after = |done: usize| {
+        for &(after, number) in MARKS {
+            if after == done || (after == usize::MAX && done == SEQUENCE.len()) {
+                mark(number, mhz(done));
+            }
+        }
+    };
+    mark_after(0);
+    for (index, step) in SEQUENCE.iter().enumerate() {
         match *step {
             Step::Write(address, value) if address == GPIO2_DATA || address == GPIO2_DIRECTION => {
                 reg::write(address, value | POWER_HOLD);
             }
             Step::Write(address, value) => reg::write(address, value),
+            Step::LeavePll => {
+                if reg::read(CLOCK_SOURCE) & 1 != 0 {
+                    for (address, value) in LEAVE_PLL {
+                        reg::write(address, value);
+                    }
+                }
+            }
             Step::WaitPll => {
                 for _ in 0..PLL_POLL_LIMIT {
                     if reg::read(PLL_CONTROL) & PLL_LOCKED != 0 {
@@ -232,5 +277,60 @@ pub fn init() {
                 }
             }
         }
+        mark_after(index + 1);
     }
+}
+
+/// Réglage complet de l'horloge du cœur, tel que l'origine le pose : PLL, temporisation
+/// mémoire (GRF `0xC4`), diviseurs et sélection d'horloge.
+pub struct CoreClock {
+    pub hz: u32,
+    pll: (u32, u32),
+    memory: (u32, u32),
+    dividers: u32,
+    bus: u32,
+    /// Temporisation du bus de l'écran (`VOP_MCU_TIMING`). Comptée en cycles : gardée à
+    /// `0x1041` à 232 MHz, les impulsions d'écriture devenaient trop courtes pour la dalle,
+    /// qui perdait des octets (fenêtres et format faux : image en double, teinte bleue).
+    pub(crate) screen_timing: u32,
+}
+
+/// 96 MHz : notre réglage de démarrage, et celui de l'origine hors lecture.
+pub const CLOCK_96_MHZ: CoreClock =
+    CoreClock { hz: 96_000_000, pll: (0xFFFF_1078, 0x11FF_1146), memory: (0x3040_0000, 0xC000_0000), dividers: 0xFFFF_0000, bus: 0x0300_0100, screen_timing: 0x1041 };
+/// 232 MHz : celui de l'origine pendant la lecture d'un MP3 (relevé sur MINIV400). La PLL
+/// sort 1392 MHz, divisés par 6 pour le cœur (`0x14` bits 0 à 3) ; la mémoire passe en
+/// temporisation lente (les deux groupes de bits de `0xC4`).
+pub const CLOCK_232_MHZ: CoreClock =
+    CoreClock { hz: 232_000_000, pll: (0xFFFF_115C, 0x11FF_1046), memory: (0x3040_3040, 0xC000_C000), dividers: 0xFFFF_3005, bus: 0x0300_0200, screen_timing: 0x3083 };
+
+/// Change l'horloge du cœur, dans l'ordre de la routine de l'origine (`0x030522C4`) :
+/// retour au quartz, temporisation de l'écran, PLL arrêtée et reprogrammée, mémoire réglée,
+/// attente du verrouillage, puis diviseurs et retour sur la PLL. Les interruptions sont coupées pendant ce temps.
+/// Le temps (`clock`) et les pilotes qui en dépendent sont à recaler ensuite.
+pub fn set_core_clock(clock: &CoreClock) {
+    crate::interrupts::critical(|| {
+        for (address, value) in LEAVE_PLL {
+            reg::write(address, value);
+        }
+        // Sur le quartz, l'écran tient avec l'une ou l'autre : l'origine la change ici.
+        reg::write(crate::display::TIMING, clock.screen_timing);
+        reg::write(PLL_CONTROL, 0x8000_8000);
+        reg::write(PLL_CONTROL, 0x4000_4000);
+        reg::write(PLL_EXTRA, 0x0800_0000);
+        reg::write(PLL_FEEDBACK, clock.pll.0);
+        reg::write(PLL_CONTROL, clock.pll.1);
+        reg::write(PLL_EXTRA, 0x0800_0000);
+        reg::write(PLL_CONTROL, 0x4000_0000);
+        reg::write(GRF_MEMORY_TIMING, clock.memory.0);
+        reg::write(GRF_MEMORY_TIMING, clock.memory.1);
+        for _ in 0..PLL_POLL_LIMIT {
+            if reg::read(PLL_CONTROL) & PLL_LOCKED != 0 {
+                break;
+            }
+        }
+        reg::write(CLOCK_DIVIDERS, clock.dividers);
+        reg::write(CLOCK_MUX, clock.bus);
+        reg::write(CLOCK_SOURCE, 0x0001_0001);
+    });
 }

@@ -8,18 +8,35 @@ use crate::engine::playback::ring;
 use crate::engine::storage::drives::{Drive, Drives};
 use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::tags::Tags;
+use crate::engine::trace;
 use crate::resources::texts::Label;
 use core::cmp::Ordering;
 
 const MAX_DEPTH: usize = 16;
 const ENTRIES_PER_READ: usize = 8;
-const KEY_CHARS: usize = 14;
+const KEY_CHARS: usize = 12;
+const FNV_START: u32 = 0x811C_9DC5;
+const FNV_PRIME: u32 = 0x0100_0193;
 
-/// Ce qu'on trie : un numéro de morceau et le début de sa clé.
+/// Ce qu'on trie : un numéro de morceau, le début de sa clé, l'empreinte de la clé entière
+/// et un rang de départage. Tout tient en mémoire : sur le vrai lecteur, relire les deux
+/// morceaux à chaque égalité (même artiste, même album) figeait l'actualisation de longues
+/// minutes sur une carte de quelques milliers de morceaux.
 #[derive(Clone, Copy)]
 struct Key {
     id: u16,
+    /// Rang du morceau dans le classement précédent : par nom pour l'album, par album
+    /// (puis nom) pour l'artiste et le genre. Pour le nom : l'ordre de la carte.
+    tie: u16,
+    hash: u32,
     chars: [u16; KEY_CHARS],
+}
+
+/// Rang de chaque morceau dans le dernier classement fait, indexé par numéro de morceau.
+static mut RANKS: [u16; MAX_TRACKS] = [0; MAX_TRACKS];
+
+fn ranks() -> &'static mut [u16; MAX_TRACKS] {
+    unsafe { &mut *core::ptr::addr_of_mut!(RANKS) }
 }
 
 fn keys() -> &'static mut [Key] {
@@ -41,7 +58,10 @@ fn name_label(entry: &Entry) -> Label {
 fn add_track(volume: &mut Volume, drive: Drive, folder: u32, entry: &Entry, count: &mut usize, progress: &mut impl FnMut()) {
     progress();
     let Some(format) = Format::of(entry) else { return };
+    // Version `etapes` : un blocage montre le fichier dont on lisait les étiquettes.
+    trace::status("ETIQUETTES DOSSIER POS TAILLE", &[folder, entry.offset, entry.size]);
     let tags = Tags::read(entry, volume, format);
+    trace::status("ECRITURE PISTE", &[*count as u32]);
     let place = TrackRef { drive, folder, offset: entry.offset };
     // Le titre des tags, ou à défaut le nom du fichier sans extension : « Truc » plutôt que
     // « 01-Truc ». L'origine montre le nom du fichier ; choix voulu.
@@ -72,6 +92,11 @@ fn scan_drive(volume: &mut Volume, drive: Drive, counts: &mut Counts, progress: 
     stack[0] = (volume.root(), 0);
     while depth > 0 && counts.tracks < MAX_TRACKS {
         let (folder, start) = stack[depth - 1];
+        // La barre avance aussi dans les dossiers sans musique : figée, elle fait croire à
+        // un blocage pendant qu'on parcourt une grosse carte.
+        progress();
+        // Version `etapes` : un blocage montre le dossier qu'on lisait.
+        trace::status("DOSSIER S C POS PROF PISTES", &[drive as u32, folder, start, depth as u32, counts.tracks as u32]);
         let mut batch = [Entry::EMPTY; ENTRIES_PER_READ];
         let mut found = 0;
         let next = volume.list_from(folder, start, |entry| {
@@ -113,42 +138,62 @@ fn compare_text(a: &[u16], b: &[u16]) -> Ordering {
     a.iter().map(|c| fold(*c)).cmp(b.iter().map(|c| fold(*c)))
 }
 
-fn key_of(id: usize, text: &Label) -> Key {
+fn key_of(id: usize, text: &Label, tie: u16) -> Key {
     let mut chars = [0; KEY_CHARS];
     for (slot, c) in chars.iter_mut().zip(text.as_slice()) {
         *slot = fold(*c);
     }
-    Key { id: id as u16, chars }
+    let hash = text.as_slice().iter().fold(FNV_START, |h, c| (h ^ fold(*c) as u32).wrapping_mul(FNV_PRIME));
+    Key { id: id as u16, tie, hash, chars }
 }
 
-/// Compare deux morceaux dans un classement : la valeur du groupe, puis l'album pour
-/// regrouper ceux d'un artiste ou d'un genre, enfin le nom du fichier.
+/// Compare deux morceaux dans un classement : la valeur du groupe, puis le rang de
+/// départage (album puis nom pour un artiste ou un genre, nom pour un album). Le stockage
+/// n'est relu que si deux valeurs différentes commencent pareil.
 fn compare(order: Order, a: &Key, b: &Key) -> Ordering {
     let by_key = a.chars.cmp(&b.chars);
     if by_key != Ordering::Equal {
         return by_key;
     }
-    let (Some(first), Some(second)) = (Track::read(a.id as usize), Track::read(b.id as usize)) else { return Ordering::Equal };
-    compare_text(first.group_of(order).as_slice(), second.group_of(order).as_slice())
-        .then_with(|| compare_text(first.album.as_slice(), second.album.as_slice()))
-        .then_with(|| compare_text(first.name.as_slice(), second.name.as_slice()))
+    if a.hash != b.hash {
+        if let (Some(first), Some(second)) = (Track::read(a.id as usize), Track::read(b.id as usize)) {
+            let by_text = compare_text(first.group_of(order).as_slice(), second.group_of(order).as_slice());
+            if by_text != Ordering::Equal {
+                return by_text;
+            }
+        }
+    }
+    a.tie.cmp(&b.tie)
 }
 
 /// Trie tous les morceaux, enregistre le classement et ses groupes. Renvoie leur nombre.
-fn classify(order: Order, count: usize) -> usize {
+/// À appeler dans l'ordre nom, album, puis artiste et genre : chacun départage avec les
+/// rangs laissés par le précédent.
+fn classify(order: Order, count: usize, progress: &mut impl FnMut()) -> usize {
     let keys = &mut keys()[..count];
     for (id, key) in keys.iter_mut().enumerate() {
+        progress();
         let Some(track) = Track::read(id) else { continue };
-        *key = key_of(id, track.group_of(order));
+        let tie = if order == Order::Name { id as u16 } else { ranks()[id] };
+        *key = key_of(id, track.group_of(order), tie);
     }
-    keys.sort_unstable_by(|a, b| compare(order, a, b));
+    keys.sort_unstable_by(|a, b| {
+        progress();
+        compare(order, a, b)
+    });
     database::write_order(order, keys.iter().map(|k| k.id));
+    if matches!(order, Order::Name | Order::Album) {
+        for (rank, key) in keys.iter().enumerate() {
+            ranks()[key.id as usize] = rank as u16;
+        }
+    }
     if order == Order::Name {
         return 0;
     }
     let mut groups = 0;
     let mut current = Group { first: 0, count: 0, name: Label::EMPTY };
     for (position, key) in keys.iter().enumerate() {
+        progress();
         let Some(track) = Track::read(key.id as usize) else { continue };
         let name = *track.group_of(order);
         if position == 0 || name.as_slice() != current.name.as_slice() {
@@ -193,16 +238,23 @@ pub fn update(drives: &mut Drives, mut progress: impl FnMut()) -> Header {
         }
     }
     let tracks = counts.tracks;
+    trace::status("PARCOURS FINI PISTES LISTES", &[tracks as u32, counts.playlists as u32]);
     sort_playlists(counts.playlists);
-    classify(Order::Name, tracks);
-    let header = Header {
-        tracks,
-        artists: classify(Order::Artist, tracks),
-        albums: classify(Order::Album, tracks),
-        genres: classify(Order::Genre, tracks),
-        playlists: counts.playlists,
-        signatures: [drives.signature(Drive::Internal), drives.signature(Drive::Card)],
-    };
+    trace::step("TRI PAR NOM");
+    classify(Order::Name, tracks, &mut progress);
+    trace::step("TRI PAR ALBUM");
+    let albums = classify(Order::Album, tracks, &mut progress);
+    trace::step("TRI PAR ARTISTE");
+    let artists = classify(Order::Artist, tracks, &mut progress);
+    trace::step("TRI PAR GENRE");
+    let genres = classify(Order::Genre, tracks, &mut progress);
+    trace::step("EMPREINTE MEMOIRE INTERNE");
+    let internal = drives.signature(Drive::Internal);
+    trace::step("EMPREINTE CARTE");
+    let card = drives.signature(Drive::Card);
+    let header = Header { tracks, artists, albums, genres, playlists: counts.playlists, signatures: [internal, card] };
+    trace::step("ENREGISTREMENT");
     header.save();
+    trace::step("MEDIATHEQUE A JOUR");
     header
 }

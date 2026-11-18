@@ -48,6 +48,17 @@ impl Line {
         let text = core::str::from_utf8(&digits[10 - shown..]).unwrap_or("");
         self.text(text, ink)
     }
+
+    /// Un nombre en hexadécimal, sur `digits` chiffres.
+    pub fn hex(self, value: u32, digits: usize, ink: u16) -> Line {
+        let mut text = [b'0'; 8];
+        let digits = digits.min(8);
+        for i in 0..digits {
+            let nibble = (value >> (4 * (digits - 1 - i))) & 0xF;
+            text[i] = b"0123456789ABCDEF"[nibble as usize];
+        }
+        self.text(core::str::from_utf8(&text[..digits]).unwrap_or(""), ink)
+    }
 }
 
 /// L'écran tenu comme une console : chaque ligne s'écrit sous la précédente.

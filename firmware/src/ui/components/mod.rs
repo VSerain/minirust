@@ -16,6 +16,8 @@ pub mod progress_bar;
 pub mod quality_badge;
 pub mod reels;
 pub mod status_bar;
+#[cfg(feature = "etapes")]
+pub mod step_line;
 pub mod text;
 pub mod time_label;
 pub mod track_counter;

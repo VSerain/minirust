@@ -33,6 +33,7 @@ pub mod power;
 pub mod probe;
 pub mod reg;
 pub mod rtc;
+pub mod startup;
 pub mod uart;
 pub mod usb;
 pub mod watchdog;

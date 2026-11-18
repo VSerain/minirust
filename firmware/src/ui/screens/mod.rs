@@ -4,6 +4,7 @@ pub mod bluetooth;
 pub mod boot;
 pub mod browser;
 pub mod clock;
+pub mod crash;
 pub mod custom_eq;
 pub mod time_setting;
 pub mod drive_select;

@@ -44,6 +44,8 @@ pub struct Gestures {
     last_repeat: u32,
     /// Clic en attente d'un éventuel second appui, et l'heure de son relâchement.
     pending: Option<(Key, u32)>,
+    /// Lecture différente de `held`, vue une fois : elle ne compte qu'à la lecture suivante.
+    candidate: Option<Option<Key>>,
 }
 
 impl Gestures {
@@ -80,6 +82,15 @@ impl Gestures {
         }
         self.last_scan = now;
         let key = keys::pressed();
+        // Les cinq boutons partagent un fil : à l'appui et au relâchement, la tension passe
+        // un instant par les valeurs des autres. Sur le vrai lecteur, une lecture tombée à ce
+        // moment faisait un clic fantôme sur un autre bouton. Un changement ne compte donc
+        // que s'il est lu deux fois de suite.
+        if key != self.held && self.candidate != Some(key) {
+            self.candidate = Some(key);
+            return None;
+        }
+        self.candidate = None;
         if key != self.held {
             let gesture = self.held.and_then(|previous| self.released(previous, now));
             self.held = key;

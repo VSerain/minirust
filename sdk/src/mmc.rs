@@ -66,13 +66,47 @@ const STATUS_FIFO_FULL: u32 = 1 << 3;
 /// Diviseur de la carte, avant et après l'identification.
 const DIVIDER_SLOW: u32 = 1;
 const DIVIDER_FAST: u32 = 4;
+/// Porte d'horloge du contrôleur de la carte microSD : bit 8 de `0x40180084`, écriture
+/// masquée, 0 = ouverte.
+const CRU_GATES_84: u32 = 0x4018_0084;
+const CARD_CONTROLLER_CLOCK_ON: u32 = 0x0100_0000;
 /// Horloge du contrôleur, dans le CRU. Lente pour l'identification, rapide ensuite.
 const CRU_STORAGE_CLOCK: u32 = 0x4018_0030;
 const EMMC_CLOCK_FAST: u32 = 0x9F00_8000;
-const SD_CLOCK_FAST: u32 = 0x009F_0080;
+/// Une SD NAND sur le contrôleur de la mémoire interne (le 512 Mo) : réglage de l'origine
+/// après l'initialisation, avec un diviseur de contrôleur nul. Relevé sur MINIV400.
+const SD_NAND_CLOCK_FAST: u32 = 0x9F00_0100;
+const DIVIDER_NONE: u32 = 0;
+/// Largeur du bus de données : `CTYPE` à 1, et l'argument d'ACMD6 qui l'annonce à la carte.
+const BUS_4_BITS: u32 = 1;
+const ACMD6_4_BITS: u32 = 2;
+/// Carte microSD après identification : valeur de l'origine quand elle lit la carte (relevée
+/// sur MINIV400). Nous avions `0x009F_0080`, et l'actualisation de la médiathèque était très
+/// lente sur le vrai lecteur.
+const SD_CLOCK_FAST: u32 = 0x009F_001F;
 
 /// À l'état bas quand une carte est dans le lecteur.
 const CARD_DETECT: Pin = Pin::new(0, 11);
+
+/// Horloge de la SD NAND (512 Mo) avec le cœur à 232 MHz : relevée sur l'origine, qui la
+/// règle juste après avoir changé d'horloge. La source suit la PLL, qui sort alors 1392 MHz.
+const SD_NAND_CLOCK_232: u32 = 0x9F00_1B00;
+
+/// Vrai si la mémoire interne est une SD NAND (le 512 Mo) : seule son horloge est connue à
+/// 232 MHz, le changement de vitesse ne se fait que pour elle.
+pub fn internal_is_sd_nand() -> bool {
+    INTERNAL_SD_NAND.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+static INTERNAL_SD_NAND: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Recale l'horloge de la mémoire interne après un changement d'horloge du cœur.
+pub fn follow_core_clock() {
+    if internal_is_sd_nand() {
+        let fast = crate::clock::core_hz() > 150_000_000;
+        reg::write(CRU_STORAGE_CLOCK, if fast { SD_NAND_CLOCK_232 } else { SD_NAND_CLOCK_FAST });
+    }
+}
 
 /// Vrai si une carte microSD est insérée.
 pub fn card_present() -> bool {
@@ -87,6 +121,55 @@ pub enum Error {
     Timeout,
 }
 
+/// Dernière commande refusée : numéro et nature, pour l'écran de démarrage. Sur un vrai
+/// lecteur sans câble série, c'est le seul moyen de savoir où l'initialisation s'arrête.
+static LAST_FAILURE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// Numéro de la dernière commande en échec, et son erreur ; `None` si aucune n'a échoué.
+pub fn last_failure() -> Option<(u32, Error)> {
+    let value = LAST_FAILURE.load(core::sync::atomic::Ordering::Relaxed);
+    (value != u32::MAX).then(|| (value & 0xFF, if value >> 8 == 0 { Error::NoResponse } else { Error::Timeout }))
+}
+
+/// Marque, dans `last_failure`, une écriture refusée après sa commande (données).
+pub const WRITE_DATA_STAGE: u32 = 0x80;
+/// Durée accordée à une carte occupée : la norme SD permet 250 ms pour une écriture, et une
+/// SD NAND qui efface un bloc approche de ce temps. Compter les lectures de registre ne
+/// suffit pas : à 232 MHz, 2 millions de lectures passent plus vite.
+const BUSY_LIMIT_MS: u32 = 500;
+/// Garde-fou si le compteur de temps était arrêté.
+const BUSY_POLL_CAP: u32 = 64 * POLL_LIMIT;
+
+/// Attend `ready`, au moins `POLL_LIMIT` essais et `BUSY_LIMIT_MS` ; faux si trop long.
+fn wait_for(ready: impl Fn() -> bool) -> bool {
+    let start = crate::clock::now_ms();
+    let mut polls = 0u32;
+    loop {
+        if ready() {
+            return true;
+        }
+        polls += 1;
+        if polls >= BUSY_POLL_CAP
+            || (polls >= POLL_LIMIT && crate::clock::now_ms().wrapping_sub(start) >= BUSY_LIMIT_MS)
+        {
+            return false;
+        }
+    }
+}
+
+fn note_failure(index: u32, error: Error) -> Error {
+    let kind = if error == Error::NoResponse { 0 } else { 1 };
+    LAST_FAILURE.store(index | kind << 8, core::sync::atomic::Ordering::Relaxed);
+    error
+}
+
+/// Bit CCS de la réponse à ACMD41 : à 1, carte haute capacité (SDHC), adressée en secteurs.
+const OCR_HIGH_CAPACITY: u32 = 1 << 30;
+/// Contrôleurs dont la carte s'adresse en octets (SDSC, 2 Go au plus) : bit 0 pour la
+/// mémoire interne, bit 1 pour la carte microSD. Le 512 Mo a une SDSC en interne : lue en
+/// secteurs, elle rendait des zéros. L'origine lit ce bit, et nous aussi désormais.
+static BYTE_ADDRESSED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 #[derive(Clone, Copy)]
 pub struct Host {
     pub base: u32,
@@ -95,12 +178,11 @@ pub struct Host {
 impl Host {
     /// Attend que la carte ait fini : une écriture continue après la fin du transfert.
     fn wait_idle(&self) -> Result<(), Error> {
-        for _ in 0..POLL_LIMIT {
-            if reg::read(self.base + STATUS) & STATUS_BUSY == 0 {
-                return Ok(());
-            }
+        if wait_for(|| reg::read(self.base + STATUS) & STATUS_BUSY == 0) {
+            Ok(())
+        } else {
+            Err(Error::Timeout)
         }
-        Err(Error::Timeout)
     }
 
     /// Fait prendre en compte un changement d'horloge par le contrôleur.
@@ -151,6 +233,10 @@ impl Host {
     }
 
     fn command(&self, index: u32, argument: u32, flags: u32) -> Result<u32, Error> {
+        self.raw_command(index, argument, flags).map_err(|e| note_failure(index, e))
+    }
+
+    fn raw_command(&self, index: u32, argument: u32, flags: u32) -> Result<u32, Error> {
         let b = self.base;
         reg::write(b + RINTSTS, ALL);
         reg::write(b + CMDARG, argument);
@@ -168,9 +254,41 @@ impl Host {
         Err(Error::Timeout)
     }
 
+    fn slot(&self) -> u32 {
+        if self.base == EMMC {
+            1
+        } else {
+            2
+        }
+    }
+
+    fn set_byte_addressed(&self, bytes: bool) {
+        if bytes {
+            BYTE_ADDRESSED.fetch_or(self.slot(), core::sync::atomic::Ordering::Relaxed);
+        } else {
+            BYTE_ADDRESSED.fetch_and(!self.slot(), core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Vrai si la carte de ce contrôleur s'adresse en octets (SDSC).
+    pub fn byte_addressed(&self) -> bool {
+        BYTE_ADDRESSED.load(core::sync::atomic::Ordering::Relaxed) & self.slot() != 0
+    }
+
+    /// Argument d'une commande de lecture ou d'écriture pour le secteur `lba`.
+    fn address(&self, lba: u32) -> u32 {
+        if self.byte_addressed() {
+            lba * SECTOR as u32
+        } else {
+            lba
+        }
+    }
+
     /// Initialise une mémoire eMMC : réinitialisation, identification, sélection.
     pub fn init_emmc(&self) -> Result<(), Error> {
         self.setup()?;
+        // Mode secteur demandé à CMD1 ; une eMMC de 2 Go au plus pourrait le refuser.
+        self.set_byte_addressed(false);
         self.command(0, 0, CMD_SEND_INIT | CMD_CHECK_CRC)?;
         for _ in 0..1000 {
             if self.command(1, OCR_SECTOR_MODE, CMD_RESPONSE)? & OCR_READY != 0 {
@@ -187,26 +305,45 @@ impl Host {
 
     /// Initialise une carte SD : identification, puis sélection.
     pub fn init_sd(&self) -> Result<(), Error> {
+        if self.base == SD {
+            // L'horloge du contrôleur de la carte : `board::init`, recopié d'un démarrage de
+            // l'origine sans carte, la referme. Avec une carte, l'origine la laisse ouverte.
+            // L'émulateur ignore les horloges ; sur le vrai lecteur, la carte restait muette.
+            reg::write(CRU_GATES_84, CARD_CONTROLLER_CLOCK_ON);
+        }
         self.setup()?;
         self.command(0, 0, CMD_SEND_INIT | CMD_CHECK_CRC)?;
         self.command(8, SD_INTERFACE_CHECK, CMD_RESPONSE)?;
-        let mut ready = false;
+        let mut ocr = 0;
         for _ in 0..SD_INIT_TRIES {
             self.command(55, 0, CMD_RESPONSE)?;
-            if self.command(41, SD_OCR_HIGH_CAPACITY, CMD_RESPONSE)? & OCR_READY != 0 {
-                ready = true;
+            ocr = self.command(41, SD_OCR_HIGH_CAPACITY, CMD_RESPONSE)?;
+            if ocr & OCR_READY != 0 {
                 break;
             }
         }
-        if !ready {
+        if ocr & OCR_READY == 0 {
             return Err(Error::Timeout);
         }
+        self.set_byte_addressed(ocr & OCR_HIGH_CAPACITY == 0);
         self.command(2, 0, CMD_RESPONSE | CMD_LONG)?;
         // La carte choisit elle-même son adresse et la renvoie dans sa réponse.
         let rca = self.command(3, 0, CMD_RESPONSE)? & 0xFFFF_0000;
-        self.go_fast()?;
         self.command(7, rca, CMD_RESPONSE)?;
         self.command(16, SECTOR as u32, CMD_RESPONSE)?;
+        // Bus de 4 bits, comme l'origine : sur un fil, la lecture est quatre fois plus lente.
+        self.command(55, rca, CMD_RESPONSE)?;
+        self.command(6, ACMD6_4_BITS, CMD_RESPONSE)?;
+        reg::write(self.base + CTYPE, BUS_4_BITS);
+        if self.base == EMMC {
+            // SD NAND du 512 Mo : l'horloge de l'origine, sans diviser. Le réglage de l'eMMC
+            // du 8 Go, avec un diviseur de 4, rendait l'interface très lente sur le vrai lecteur.
+            INTERNAL_SD_NAND.store(true, core::sync::atomic::Ordering::Relaxed);
+            reg::write(CRU_STORAGE_CLOCK, SD_NAND_CLOCK_FAST);
+            self.set_divider(DIVIDER_NONE)?;
+        } else {
+            self.go_fast()?;
+        }
         Ok(())
     }
 
@@ -215,7 +352,7 @@ impl Host {
         let b = self.base;
         reg::write(b + BLKSIZ, SECTOR as u32);
         reg::write(b + BYTCNT, SECTOR as u32);
-        self.command(24, lba, CMD_RESPONSE | CMD_DATA | CMD_WRITE)?;
+        self.command(24, self.address(lba), CMD_RESPONSE | CMD_DATA | CMD_WRITE)?;
         for w in data.chunks_exact(4) {
             // La FIFO est plus petite qu'un secteur : on suit le rythme de la carte.
             for _ in 0..POLL_LIMIT {
@@ -225,12 +362,12 @@ impl Host {
             }
             reg::write(b + FIFO, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
         }
-        for _ in 0..POLL_LIMIT {
-            if reg::read(b + RINTSTS) & INT_DATA_OVER != 0 {
-                return Ok(());
-            }
+        // Le contrôleur ne signale la fin qu'une fois la carte sortie de « occupée ».
+        if wait_for(|| reg::read(b + RINTSTS) & INT_DATA_OVER != 0) {
+            Ok(())
+        } else {
+            Err(note_failure(WRITE_DATA_STAGE | 24, Error::Timeout))
         }
-        Err(Error::Timeout)
     }
 
     /// Lit un secteur de 512 octets.
@@ -238,7 +375,7 @@ impl Host {
         let b = self.base;
         reg::write(b + BLKSIZ, SECTOR as u32);
         reg::write(b + BYTCNT, SECTOR as u32);
-        self.command(17, lba, CMD_RESPONSE | CMD_DATA)?;
+        self.command(17, self.address(lba), CMD_RESPONSE | CMD_DATA)?;
         let mut done = 0;
         for _ in 0..POLL_LIMIT {
             let waiting = reg::read(b + STATUS) >> FIFO_COUNT_SHIFT & FIFO_COUNT_MASK;

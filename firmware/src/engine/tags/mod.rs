@@ -50,6 +50,9 @@ impl Tags {
     pub fn read(entry: &Entry, volume: &mut Volume, format: Format) -> Tags {
         let mut tags = Tags::EMPTY;
         let mut reader = Reader::new(entry, volume);
+        // Un fichier vide n'a rien à lire : sur le vrai lecteur, la médiathèque bouclait sans
+        // fin sur l'un d'eux. Le titre vient alors du nom.
+        let format = if entry.size == 0 { Format::Dff } else { format };
         match format {
             Format::Mp3 => id3::read_file(&mut reader, &mut tags),
             Format::Flac => vorbis::read_flac(&mut reader, &mut tags),

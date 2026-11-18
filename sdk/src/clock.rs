@@ -33,6 +33,18 @@ fn period() -> u32 {
     core_hz() / TICKS_PER_SECOND
 }
 
+/// Passe le cœur à l'horloge `clock` et recale le temps : SysTick garde sa période de 10 ms.
+/// Les pilotes qui dépendent de la fréquence (stockage, I2C) sont à recaler par l'appelant.
+pub fn set_core_clock(clock: &crate::board::CoreClock) {
+    if core_hz() == clock.hz {
+        return;
+    }
+    crate::board::set_core_clock(clock);
+    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(CORE_HZ), clock.hz) };
+    reg::write(SYST_RVR, period() - 1);
+    reg::write(SYST_CVR, 0);
+}
+
 /// Démarre le compteur. À appeler une fois au démarrage, après `interrupts::start`.
 pub fn start() {
     reg::write(SYST_RVR, period() - 1);

@@ -28,9 +28,28 @@ En-tête externe :
 |---|---|
 | `0x000` | version (`26 20 20 10` pour la V4.0), puis magic `0x76543210` à `+0x0C` |
 | `0x010` | `Rockchip`, `0x030` `RKnano SDK 1.0` |
-| `0x070/0x078/...` | suite de couples (offset, taille) décrivant les sections |
-| `0x1F4` | taille firmware `0x1FCC000` (copie de l'en-tête à cet offset) |
+| `0x050` | sections, par groupes : un `u32` nombre d'entrées, puis autant de couples (offset, longueur) |
+| `0x050` | firmware : 4 entrées, les trois premières vides (`0x200`, 0), la quatrième `0x200` et sa longueur à `0x070` |
+| `0x070` | longueur du firmware : exactement la fin des modules (`0x1859BC` sur MINIV400) |
+| `0x074` | 2 polices : petite police, police de l'interface |
+| `0x0C8`, `0x0F4`, `0x148` | 1 entrée chacun : tables d'encodage, textes, images |
+| `0x19C` | 1, entrée vide |
+| `0x1F4` | fin du contenu arrondie à 4 Ko (`0x1FCC000`), où se trouve une **copie exacte des 512 premiers octets** |
 | `0x1F8` | magic `RKnanoFW` |
+
+**Démarrage sur le vrai lecteur** (17/11/2026) : le chargeur de la puce laisse le cœur sur
+la PLL (`CRU 0x10` bit 0 à 1), des interruptions et SysTick actifs, et la BSS non effacée.
+Le premier code de l'origine (`0x03056540`) coupe SysTick et toutes les interruptions, met sa
+BSS à zéro et efface l'état d'exception (`sdk/src/startup.rs` fait de même) ; sa routine PLL
+repasse le cœur sur le quartz avant d'éteindre la PLL (`board.rs`, `LeavePll`). Sans ce
+retour, la puce se fige pendant la reprogrammation de la PLL.
+
+**Indispensable sur le vrai lecteur** (essais sur un 512 Mo, `diag/blink`, 17/11/2026) : la
+copie de l'en-tête à l'offset écrit en `0x1F4`. Sans elle, ou différente de l'en-tête, la puce
+ne lance pas le firmware : écran noir, pas de rétroéclairage, pas d'USB. Le reste est toléré :
+table réduite à 2 modules, contenu de l'origine effacé hors en-tête. La boot ROM entre bien
+par la paire pile/entrée des données du module 0, comme le fait l'émulateur. Nos images
+gardent la table des sections de MINIV400 telle quelle, seules valeurs vues démarrer.
 
 Sections de HIFIEC40 (s'enchaînent exactement) :
 
@@ -75,13 +94,19 @@ base : à `0x03050000`, aucun des 3357 `BL` du module 0 ne vise cette zone.
 4. Ce stub met le VTOR à `0x03050000`, recharge `SP`/`PC` depuis cette table et saute
    au vrai `main` (`0x03062E52`).
 
+Mesuré sur un vrai 512 Mo par `diag/` (17/11/2026) : Cortex-M3 **r2p0** (`CPUID 0x412FC230`),
+SRAM système 640 Ko, RAM du cœur 1 384 Ko (une fois son horloge ouverte), SysTick sans
+horloge de référence utilisable (`STCALIB` annonce moins de 50 kHz, mesure de fréquence
+impossible par ce moyen). Le tampon d'écriture du cœur doit être coupé (`ACTLR` bit 1) pour
+que l'écran ne perde pas de pixels.
+
 ## 4. Carte mémoire
 
 | Adresse | Rôle | Source |
 |---|---|---|
 | `0x00000000` | boot ROM (cœur 0) / alias RAM (cœur 1) | [T] |
 | `0x01000000–0x0105FFFF` | RAM du cœur 1 | [T] |
-| `0x03000000–` | SRAM système | [V] pile, data, code |
+| `0x03000000–0x0309FFFF` | SRAM système, **640 Ko** : au-delà, faute (mesuré sur un vrai 512 Mo par `diag/`) | [V] pile, data, code |
 | `0x03050000` | code résident | [V] |
 | `0x40000000+` | périphériques APB | [T] |
 | `0x50010000` | GRF | [T] |
@@ -116,7 +141,17 @@ autre protocole, sur le même contrôleur DW-MMC (`0x60030000`).
 | Puce | eMMC (`CMD1`, EXT_CSD) | SD NAND (`CMD8 0x1AA`, `ACMD41`) |
 | Cluster formaté | 4 Ko | 512 o |
 
-Disposition du stockage interne, identique sur les deux :
+Mesuré sur le vrai 512 Mo (17/11/2026) : la SD NAND est une **SDSC** (ACMD41 sans le bit
+CCS), donc **adressée en octets** : l'argument de `CMD17`/`CMD24` est le secteur × 512 (l'origine
+le fait). Après l'identification, l'origine passe en **4 bits** (`ACMD6` argument 2, `CTYPE = 1`),
+horloge `CRU 0x30 = 0x9F000100` et `CLKDIV = 0` : environ 4,3 Mo/s en lecture, mesurés par
+notre console de démarrage (1 bit et diviseur 4 rendaient l'interface très lente).
+
+Disposition du stockage interne. Elle dépend de la taille de la zone système, lue dans l'IDB
+(`+0x202`, en Mo) : 128 Mo dans l'émulateur, **68 Mo sur le vrai 512 Mo**. L'origine en déduit
+`SAVE = 0x2000 + taille × 0x800` et `MBR = SAVE + 0x64000` (vérifié dans l'émulateur en faisant
+varier la taille) ; sur le vrai 512 Mo, MBR en `0x88000`, volume FAT32 de 207 Mo. Le tableau
+suivant vaut pour 128 Mo :
 
 | LBA | Contenu |
 |---|---|
@@ -124,7 +159,8 @@ Disposition du stockage interne, identique sur les deux :
 | `0x2000` | slot firmware 1, puis slot 2 |
 | `0x42000` | bloc `SAVE`, 16 secteurs : `"SAVE"` + version firmware + réglages (langue à `+0x10`) |
 | `0x42010–0x96407` | index de la médiathèque : il désigne les fichiers par position, il devient faux si le volume change |
-| `0xA6000` | MBR, une partition à +`0x40` (type `0x0B`) |
+| `0x9A000` | (`SAVE + 0x58000`) données de notre firmware : réglages, puis médiathèque, `0x2000` secteurs (`layout.rs`) |
+| `0xA6000` | MBR, une partition à +`0x40` (type `0x0B` ; `0x0C` sur le vrai 512 Mo) |
 | `0xA6040` | FAT32 `ECHO MINI`, LBA relatifs au MBR, `hidden = 0` |
 
 Dans `SAVE` : `+0x10` langue, `+0x2E` compteurs de la médiathèque (u16, titres d'abord),
@@ -178,7 +214,7 @@ Cœur 1 : IRQ 1 synthèse MPEG, 7 IMDCT, 9–12 mailbox, 40 DMA 2.
 | Pin | Rôle |
 |---|---|
 | GPIO2.5 | Power, actif haut |
-| GPIO2.6 | maintien de l'alimentation : à 0, l'appareil s'éteint |
+| GPIO2.6 | maintien de l'alimentation : à 0, l'appareil s'éteint (sur batterie ; câble USB branché, il reste alimenté) |
 | GPIO0.11 | détection SD, **actif bas** |
 | GPIO2.4 | PWM rétroéclairage [T] |
 | GPIO0.13 / GPIO2.8 | prise 3,5 mm / 4,4 mm [T] |
@@ -201,6 +237,10 @@ Canal 1, échelle de résistances (seuils lus dans le firmware, `0x03062854`) :
 | 450–549 | Retour | `0x1000` |
 | > 1000 | aucune | `0` |
 
+À l'appui et au relâchement, la tension traverse un instant les plages des autres touches :
+une lecture isolée tombée à ce moment donne une touche fantôme (constaté sur le vrai lecteur).
+Ne retenir un changement que s'il est lu deux fois de suite (nous : 5 ms d'écart).
+
 Démarrage : Power doit rester appuyé ~1,2 s (600 tours de 2 ms, `0x03062DB6`).
 Maintenu trop longtemps, c'est un appui long : écran « SEE YOU », extinction.
 Power + Retour au démarrage déclenche un mode spécial [?].
@@ -215,6 +255,13 @@ Le panneau a sa propre RAM, il n'y a pas de framebuffer côté SoC.
 | `VOP_MCU_TIMING` | `+0x08` | `0x1041` |
 | `VOP_MCU_CMD` | `+0x28` | octet de commande |
 | `VOP_MCU_DATA` | `+0x2C` | paramètre, ou un pixel RGB565 entier en mode 16 bits |
+
+`VOP_MCU_TIMING` compte en cycles d'horloge : l'origine le change avec l'horloge du cœur,
+pendant que celui-ci tourne sur le quartz (`0x1041` à 96 MHz, `0x2062` pour son réglage
+intermédiaire `0x2000`, `0x3083` à 232 MHz). Gardé à `0x1041` à 232 MHz, la dalle perd des
+octets, paramètres de commande compris : image en double, teinte bleue jusqu'au redémarrage.
+Le VOP ne fait pas non plus attendre le cœur : avec le tampon d'écriture du cœur actif
+(`ACTLR.DISDEFWBUF` à 0), des pixels se perdaient déjà à 96 MHz.
 
 Séquence d'init relevée :
 
@@ -242,7 +289,28 @@ DesignWare AHB DMA standard, 8 canaux, pas de `0x58`.
 Global : `RawTfr 0x2C0`, `MaskTfr 0x310`, `ClearTfr 0x338`, `ChEnReg 0x3A0`
 (les masques ont un write-enable dans l'octet haut).
 
+Son vers l'I2S, réglages de l'origine, **exigés par le vrai lecteur** (17/11/2026 : sans
+eux, aucun son et une lecture figée à 00:00) : canal 5, `DAR = 0x40030024`,
+`CTL_LO = 0x00909125` (INT_EN, 32 bits, destination fixe, rafales de 8, mémoire vers
+périphérique, destination sur le maître AHB 1), `CFG_LO = 0x840` (handshake matériel côté
+destination), `CFG_HI = 0x1007` (handshake n° 2 = émission I2S1). Le canal 0 de l'origine
+copie en parallèle les échantillons décodés de la RAM du cœur 1 (handshake logiciel,
+`CFG_LO = 0xC00`). L'émulateur part des valeurs de reset (`CFG_LO = 0xE00`), bloque un
+transfert vers l'I2S sans le handshake n° 2, et ne lève l'interruption qu'avec INT_EN.
+
 ### DW-MMC  [V]
+
+Porte d'horloge du contrôleur de la carte microSD (`0x60020000`) : `0x40180084` bit 8
+(écriture masquée, 0 = ouverte, `0x01000000`). Au démarrage, l'origine l'ouvre, initialise
+le contrôleur, puis la referme s'il n'y a pas de carte (`0x01000100`). Une séquence de
+démarrage relevée sans carte laisse donc la carte muette sur le vrai lecteur ; l'émulateur
+ignore les portes d'horloge et ne le montre pas.
+
+Fin d'une écriture : `RINTSTS` bit 3 (DTO) ne monte qu'une fois la carte sortie de l'état
+occupé, donc après la programmation de la mémoire (plusieurs ms sur la SD NAND du 512 Mo,
+250 ms permis par la norme SD). Une attente comptée en lectures de registre (2 millions)
+expirait à 232 MHz sur le vrai lecteur : toutes les écritures de la médiathèque échouaient.
+Il faut une attente en temps (500 ms). L'émulateur termine l'écriture tout de suite.
 
 Contrôleur Synopsys standard. Points propres à ce firmware :
 
@@ -320,6 +388,12 @@ donnée qui lève l'interruption** (IRQ 9+n sur le cœur destinataire).
 | `+0x08+8n` / `+0x0C+8n` | A→B : commande / donnée |
 | `+0x28` / `+0x2C` | B→A : activation / statut |
 | `+0x30+8n` / `+0x34+8n` | B→A : commande / donnée |
+
+**Un message ne laisse de trace que sur un canal activé par son destinataire** (vrai lecteur,
+17/11/2026) : le cœur 1 ouvre `+0x00` en démarrant, le cœur 0 doit ouvrir `+0x28` (bits 0, 3,
+1 puis 2, comme l'origine) **avant** de relâcher le cœur 1, qui annonce « prêt » aussitôt.
+Sans cela, le cœur 1 tourne mais son « prêt » se perd, et la lecture ne démarre jamais.
+L'émulateur applique désormais cette règle.
 
 Protocole observé :
 
@@ -436,6 +510,12 @@ fs = PLL / (CRU+0x20 diviseur + 1) / (MDIV + 1) / (TSD + 1)
 | `0x30` / `0x60` | `0x32` | 8 | 20480 / 40960 |
 | `0x60` | `0x19` | 8 | 81920 |
 
+Mise en route (`0x03051B40`) : `+0x00` bit 2 à 0, `+0x14` bit 2 à 1, `+0x00 = 0x10`,
+paramètres dans `+0x04`, `+0x08`, `+0x0C`, `+0x10` bits 7:4, `+0x14` bits 0 et 2 à 0, puis
+**5 ms d'attente** avant `+0x00` bit 2 à 1 (sortie de l'horloge). Sans cette attente, sur le
+vrai lecteur, le premier morceau après l'allumage grésillait d'un bout à l'autre (la PLL part
+de l'arrêt, les DAC sont réglés juste après) ; les suivants étaient propres.
+
 Pièges de timing, valables pour ton firmware comme pour un émulateur : les pilotes d'origine
 mettent à jour leurs compteurs **après** avoir lancé un job, et le FLAC teste un drapeau puis
 fait `WFI`. Ils supposent que les accélérateurs prennent du temps.
@@ -482,7 +562,17 @@ Après la table d'init, l'origine écrit le volume `0x5C` puis la valeur voulue.
 GPIO1.4 (passée en GPIO par `0x50010020 = 0x03000000`) est mise à 0 avec l'alimentation des
 DAC, puis à 1 54 ms après leur table d'init, avant le son : sans doute l'ampli casque ou une
 sourdine [?]. Le SDK fait de même (`cs43131.rs`).
-La balance passe par un volume différent sur chaque puce [?]. L'égaliseur, lui, est appliqué au PCM par le logiciel.
+Dans la table d'init, l'origine attend 54 ms après chaque écriture de `0x0B0000` et 7,3 ms
+après `0x020000 = 0xA6` (ampli casque), et règle les DAC **avant** de lancer la PLL audio et
+l'I2S. Sans ces pauses, sur le vrai lecteur, le premier morceau après l'allumage grésillait.
+Suite de l'origine au premier morceau (MINIV400), après la table : PLL audio et I2S lancés,
+~67 ms d'horloge à vide, puis le port série (`0x05000A/B`), la fréquence (`0x01000B`) et un
+volume d'attente `0x69` ; GPIO2.14 (haute depuis le démarrage) passe à 0 ~58 ms, puis
+GPIO2.0 retombe et GPIO2.14 remonte, avant le volume voulu. GPIO2.14 ressemble à une
+sourdine de sortie [?]. Lancer le son avant l'horloge donnait un claquement et un premier
+morceau parfois abîmé sur le vrai lecteur (correction en cours d'essai).
+La balance passe par un volume différent sur chaque puce. Essai sur le vrai lecteur
+(2026-11-18 : balance vers L en atténuant `0x60`, le son était plus fort à droite) : la puce `0x60` sort l'oreille **gauche**, `0x66` la droite. L'égaliseur, lui, est appliqué au PCM par le logiciel.
 
 Non émulé pour l'instant : prises jack, contrôleur USB. La présence du câble est le bit 1 de `0x500100E8` (GRF) : seul, il déclenche la charge, le menu USB de l'origine attend en plus une énumération par un PC.
 
