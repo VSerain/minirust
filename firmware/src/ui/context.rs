@@ -270,6 +270,7 @@ impl Context {
                 usb::start();
             }
             usb::poll();
+            super::console::poll(self);
         }
         self.player.tick(&mut self.drives, &mut self.settings);
         self.bluetooth.poll();

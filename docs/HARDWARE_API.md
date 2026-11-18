@@ -637,7 +637,11 @@ l'instruction), `serial FICHIER` (ce que le port série USB a reçu).
 
 Le firmware Rust, version `etapes`, s'en sert comme port série (CDC ACM, `sdk/src/usb.rs`,
 VID `1209` PID `0001` de test pid.codes) : les lignes du journal y partent en entier,
-précédées du temps en ms. Pas encore essayé sur un vrai lecteur.
+précédées du temps en ms. Essayé sur le vrai lecteur le 18/11/2026 : reconnu du premier coup
+(`/dev/ttyACM0`), journal reçu sans perte. Point important : le point bulk IN doit utiliser
+la FIFO d'émission 0 (partagée, `TxFNum` = 0, comme l'origine) ; avec la FIFO 1, une ligne
+passait, puis 4 octets de déchets, puis plus rien. Dans l'autre sens, des commandes texte
+(`firmware/src/ui/console.rs`) : touches simulées, état, lecture et écriture de mots.
 
 ### I2C1 : horloge temps réel  [V]
 

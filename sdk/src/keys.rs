@@ -3,7 +3,8 @@
 //! Cinq boutons partagent un seul fil : chacun passe par une résistance
 //! différente, donc l'ADC lit une valeur différente selon le bouton enfoncé.
 //! Le bouton marche/arrêt, lui, a sa propre broche.
-use crate::{adc, gpio::Pin};
+use crate::{adc, clock, gpio::Pin};
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 const POWER_KEY: Pin = Pin::new(2, 5);
 
@@ -29,12 +30,37 @@ pub fn decode(reading: u16) -> Option<Key> {
     }
 }
 
+const KEYS: [Key; 6] = [Key::Power, Key::Minus, Key::Plus, Key::Play, Key::Menu, Key::Back];
+/// Touche tenue à distance (port série de diagnostic) : rang dans `KEYS` plus un, 0 si
+/// aucune, et l'heure où elle se relâche.
+static VIRTUAL: AtomicU8 = AtomicU8::new(0);
+static VIRTUAL_UNTIL: AtomicU32 = AtomicU32::new(0);
+
+/// Fait comme si `key` était tenue pendant `ms`. Les vrais boutons passent avant.
+pub fn hold(key: Key, ms: u32) {
+    let rank = KEYS.iter().position(|k| *k == key).unwrap_or(0) as u8 + 1;
+    VIRTUAL_UNTIL.store(clock::now_ms().wrapping_add(ms), Ordering::Relaxed);
+    VIRTUAL.store(rank, Ordering::Relaxed);
+}
+
+fn held_virtually() -> Option<Key> {
+    let rank = VIRTUAL.load(Ordering::Relaxed);
+    if rank == 0 {
+        return None;
+    }
+    if clock::now_ms().wrapping_sub(VIRTUAL_UNTIL.load(Ordering::Relaxed)) as i32 >= 0 {
+        VIRTUAL.store(0, Ordering::Relaxed);
+        return None;
+    }
+    KEYS.get(rank as usize - 1).copied()
+}
+
 /// Le bouton enfoncé en ce moment, s'il y en a un.
 pub fn pressed() -> Option<Key> {
     if POWER_KEY.is_high() {
         return Some(Key::Power);
     }
-    decode(adc::read(adc::CHANNEL_KEYS))
+    decode(adc::read(adc::CHANNEL_KEYS)).or_else(held_virtually)
 }
 
 /// Détecte les appuis : signale chaque appui une seule fois, même s'il dure.

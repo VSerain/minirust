@@ -143,7 +143,8 @@ const STRING_MAX: usize = 2 + 2 * 24;
 // ---- État ----
 
 const OUT_BYTES: usize = 4096;
-const IN_BYTES: usize = 256;
+/// Au moins un paquet : le point OUT ne s'ouvre que s'il en reste la place.
+const IN_BYTES: usize = 2 * BULK_SIZE;
 
 struct Serial {
     started: bool,
