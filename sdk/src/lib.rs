@@ -32,6 +32,7 @@ pub mod mmc;
 pub mod power;
 pub mod probe;
 pub mod reg;
+pub mod reload;
 pub mod rtc;
 pub mod startup;
 pub mod uart;

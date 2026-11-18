@@ -486,6 +486,11 @@ pub fn write(bytes: &[u8]) {
     }
 }
 
+/// Octets pas encore partis vers le PC.
+pub fn pending() -> usize {
+    serial().out_len
+}
+
 /// Octets perdus faute de place.
 pub fn lost() -> u32 {
     serial().lost

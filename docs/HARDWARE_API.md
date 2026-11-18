@@ -643,6 +643,16 @@ la FIFO d'émission 0 (partagée, `TxFNum` = 0, comme l'origine) ; avec la FIFO 
 passait, puis 4 octets de déchets, puis plus rien. Dans l'autre sens, des commandes texte
 (`firmware/src/ui/console.rs`) : touches simulées, état, lecture et écriture de mots.
 
+**Charger un firmware sans flasher** (`tools/usb_load.py`, commande `charger`) : le code et
+les données arrivent dans la RAM du cœur 1 (arrêté, `core1::hold`), vérifiés par CRC-32,
+puis un bout de code indépendant de sa place, recopié à `0x0309F000`, les met à
+`0x03050000` et `0x03004000`, reprend pile et point d'entrée dans les deux premiers mots des
+données, et y saute (`sdk/src/reload.rs`). Le nouveau firmware repart par `take_over` comme
+au démarrage ; le port série disparaît puis revient. Essayé sur le vrai lecteur le
+18/11/2026 : 148 Ko en 0,1 s, redémarrage, lecture et cœur 1 normaux ensuite. Rien n'est
+écrit en flash : éteindre et rallumer ramène le firmware flashé. Les ressources (images,
+polices, textes) restent celles de la flash.
+
 ### I2C1 : horloge temps réel  [V]
 
 Une puce de type PCF8563 / BM8563 à l'adresse `0x51` (`0xA2` en 8 bits). Vers 3,8 s,

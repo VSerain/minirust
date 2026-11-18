@@ -7,21 +7,33 @@
 //!   `marche`), 120 ms par défaut, 800 ms pour `long` ;
 //! - `etat` : volume, lecture, piste, position, écran, titre ;
 //! - `lire ADRESSE [MOTS]` : mots de 32 bits en hexadécimal (mémoire ou registres) ;
-//! - `ecrire ADRESSE VALEUR` : écrit un mot de 32 bits.
+//! - `ecrire ADRESSE VALEUR` : écrit un mot de 32 bits ;
+//! - `charger CODE DONNEES CRC` : reçoit un firmware en octets bruts et le lance à la place de
+//!   celui-ci, sans rien écrire en flash (`tools/usb_load.py` s'en charge).
 //!
 //! Une adresse qui n'existe pas fait une faute, comme sur le lecteur lui-même.
 use crate::ui::context::Context;
 use echo_sdk::keys::{self, Key};
-use echo_sdk::{reg, usb};
+use echo_sdk::{clock, core1, reg, reload, usb};
 
 const LINE_BYTES: usize = 96;
 const CLICK_MS: u32 = 120;
 const LONG_MS: u32 = 800;
 const MAX_WORDS: u32 = 64;
 const WORDS_PER_LINE: u32 = 8;
+/// Zone d'attente d'un firmware reçu : la RAM du cœur 1, arrêté pour l'occasion.
+const STAGING: u32 = core1::CODE;
+/// Tailles acceptées : le code tient dans sa zone (`firmware/link.x`), les données aussi.
+const MAX_CODE: u32 = 0x25000;
+const MAX_DATA: u32 = 0x10000;
+/// Sans rien recevoir pendant ce temps, le chargement est abandonné.
+const LOAD_IDLE_MS: u32 = 3000;
+const FLUSH_MS: u32 = 300;
 
 static mut INPUT: [u8; LINE_BYTES] = [0; LINE_BYTES];
 static mut INPUT_LEN: usize = 0;
+/// Le bonjour est parti : une fois par démarrage, dès qu'un PC ouvre le port.
+static mut GREETED: bool = false;
 
 /// Une ligne de réponse en cours de construction.
 struct Reply {
@@ -88,6 +100,12 @@ impl Reply {
 
 /// Lit ce que le PC a envoyé et exécute chaque ligne complète.
 pub fn poll(ctx: &mut Context) {
+    let greeted = unsafe { &mut *core::ptr::addr_of_mut!(GREETED) };
+    if !*greeted && usb::connected() {
+        *greeted = true;
+        // Le temps depuis le démarrage montre qu'un firmware chargé par `charger` a bien pris.
+        Reply::new().push(b"console prete, demarre depuis ").decimal(clock::now_ms()).push(b" ms, voir aide").send();
+    }
     let mut bytes = [0u8; 64];
     let count = usb::read(&mut bytes);
     let (input, len) = unsafe { (&mut *core::ptr::addr_of_mut!(INPUT), &mut *core::ptr::addr_of_mut!(INPUT_LEN)) };
@@ -172,6 +190,17 @@ fn run(ctx: &mut Context, line: &[u8]) {
                 reply.push(b"adresse ?");
             }
         },
+        b"charger" => {
+            match [first, second, words.next()].map(|w| w.and_then(number)) {
+                [Some(code), Some(data), Some(crc)] if code % 4 == 0 && data % 4 == 0 && code <= MAX_CODE && data <= MAX_DATA => {
+                    load(ctx, code, data, crc);
+                    reply.push(b"chargement abandonne");
+                }
+                _ => {
+                    reply.push(b"charger CODE DONNEES CRC (octets multiples de 4)");
+                }
+            }
+        }
         b"ecrire" => match (first.and_then(number), second.and_then(number)) {
             (Some(address), Some(value)) => {
                 reg::write(address, value);
@@ -186,6 +215,43 @@ fn run(ctx: &mut Context, line: &[u8]) {
         }
     }
     reply.send();
+}
+
+/// Reçoit `code + data` octets dans la zone d'attente, les vérifie et y saute. Ne revient
+/// qu'en cas d'échec, après l'avoir dit.
+fn load(ctx: &mut Context, code: u32, data: u32, crc: u32) {
+    ctx.player.stop();
+    core1::hold();
+    let total = (code + data) as usize;
+    let staging = unsafe { core::slice::from_raw_parts_mut(STAGING as *mut u8, total) };
+    Reply::new().push(b"pret ").decimal(total as u32).send();
+    let mut received = 0;
+    let mut last = clock::now_ms();
+    let mut chunk = [0u8; 512];
+    while received < total && clock::now_ms().wrapping_sub(last) < LOAD_IDLE_MS {
+        usb::poll();
+        let count = usb::read(&mut chunk[..(total - received).min(512)]);
+        if count > 0 {
+            staging[received..received + count].copy_from_slice(&chunk[..count]);
+            received += count;
+            last = clock::now_ms();
+        }
+    }
+    if received < total {
+        Reply::new().push(b"recu ").decimal(received as u32).push(b" sur ").decimal(total as u32).send();
+        return;
+    }
+    let got = reload::crc32(staging, 0);
+    if got != crc {
+        Reply::new().push(b"crc faux ").hex(got).send();
+        return;
+    }
+    Reply::new().push(b"crc ok, redemarrage").send();
+    let start = clock::now_ms();
+    while usb::pending() > 0 && clock::now_ms().wrapping_sub(start) < FLUSH_MS {
+        usb::poll();
+    }
+    unsafe { reload::jump(STAGING, code, data) }
 }
 
 fn state(ctx: &mut Context, reply: &mut Reply) {
