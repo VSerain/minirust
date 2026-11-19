@@ -7,7 +7,7 @@ use crate::engine::exec::{Exec, Next, Task, Tasks, TASKS};
 use crate::engine::battery::{self, Battery};
 use crate::engine::bluetooth::{Bluetooth, Device, Headset};
 use crate::engine::playback::output;
-use crate::engine::playback::player::Player;
+use crate::engine::playback::player::{Command, Player};
 use crate::engine::storage::drives::Drives;
 use crate::engine::library::database::TrackRef;
 use crate::engine::storage::folder::{Folder, Kind};
@@ -81,10 +81,12 @@ pub struct Context {
 
 /// Ce que fait `tick` : ce qui doit tourner même pendant un long travail (chargement d'un
 /// dossier), comme avant le moteur d'exécution.
-const TICK_TASKS: Tasks = Tasks::of(&[Task::Console, Task::Sound, Task::Bluetooth]);
+const TICK_TASKS: Tasks = Tasks::of(&[Task::Console, Task::Sound, Task::Bluetooth, Task::Cover]);
 /// Les minuteries et la batterie n'ont pas besoin de passer à chaque tour.
 const TIMERS_EVERY_MS: u32 = 100;
 const BATTERY_EVERY_MS: u32 = 100;
+/// Sans pochette à décoder, la tâche ne regarde qu'à cette cadence s'il en est arrivé une.
+const COVER_IDLE_MS: u32 = 20;
 
 impl Context {
     pub fn new(drives: Drives) -> Context {
@@ -331,6 +333,13 @@ impl Context {
                 self.check_battery();
                 Next::After(BATTERY_EVERY_MS)
             }
+            Task::Cover => {
+                if self.player.step_cover(&mut self.drives) {
+                    Next::Now
+                } else {
+                    Next::After(COVER_IDLE_MS)
+                }
+            }
         }
     }
 
@@ -352,9 +361,9 @@ impl Context {
         }
         self.headset_paused = paused;
         match self.bluetooth.take_headset() {
-            Some(Headset::Previous) => self.player.previous(&mut self.drives, &mut self.settings),
-            Some(Headset::Next) => self.player.next(&mut self.drives, &mut self.settings),
-            Some(Headset::PlayPause) => self.player.toggle_pause(),
+            Some(Headset::Previous) => self.player.send(Command::Previous),
+            Some(Headset::Next) => self.player.send(Command::Next),
+            Some(Headset::PlayPause) => self.player.send(Command::TogglePause),
             None => {}
         }
     }
@@ -519,9 +528,9 @@ impl Context {
         if !self.player.take_unreadable() {
             return;
         }
-        self.player.hold(true);
+        self.player.send(Command::Hold(true));
         self.message_over(Text::UNSUPPORTED, UNSUPPORTED_MS, redraw);
-        self.player.hold(false);
+        self.player.send(Command::Hold(false));
     }
 
     /// Attend un appui, quel qu'il soit.

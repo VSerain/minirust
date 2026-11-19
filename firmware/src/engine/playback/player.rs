@@ -77,8 +77,25 @@ fn set_queued(index: usize, track: TrackRef) {
     queue()[index] = [track.folder, track.offset | card];
 }
 
+/// Ce qu'on peut demander au lecteur (`Player::send`).
+#[derive(Clone, Copy)]
+pub enum Command {
+    TogglePause,
+    Next,
+    /// Début du morceau, ou le précédent si on vient de le commencer.
+    Previous,
+    /// Coupe (vrai) ou rétablit le son pendant un appui sur avance rapide.
+    Hold(bool),
+    Seek(u32),
+}
+
+/// Commandes en attente au plus : un écran en envoie une ou deux par geste.
+const MAX_COMMANDS: usize = 4;
+
 pub struct Player {
     stream: Option<Stream>,
+    commands: [Option<Command>; MAX_COMMANDS],
+    commands_len: usize,
     paused: bool,
     /// Vrai pendant un appui long sur avance ou retour rapide : le son est coupé.
     held: bool,
@@ -109,6 +126,8 @@ impl Player {
         feeder::start();
         Player {
             stream: None,
+            commands: [None; MAX_COMMANDS],
+            commands_len: 0,
             paused: false,
             held: false,
             unreadable: false,
@@ -309,14 +328,48 @@ impl Player {
         self.cover_size
     }
 
-    /// Avance le décodage de la pochette, sans morceau en cours.
-    fn step_cover(&mut self, drives: &mut Drives) {
-        let Some(decoder) = &mut self.cover else { return };
-        let Some(volume) = drives.volume(queued(self.index).drive) else { return };
-        let done = decoder.step(volume, COVER_TICK_MS, || false);
+    /// Tâche de fond : avance le décodage de la pochette d'un pas. Rend vrai s'il en reste.
+    ///
+    /// Elle prend les creux du son : seulement avec assez de réserve (`comfortable`, au début
+    /// d'un morceau elle est vide et le son coupait), et elle rend la main dès que le cœur 1
+    /// attend quelque chose (`urgent`) ; la tâche du son repasse alors aussitôt. Par pas fixes
+    /// sans regarder le cœur 1, il restait sans travail pendant chaque pas, la réserve baissait,
+    /// et la moitié des tours sautaient la pochette : 7,7 s pour 1,2 s de calcul sur le vrai
+    /// lecteur.
+    pub fn step_cover(&mut self, drives: &mut Drives) -> bool {
+        let Some(decoder) = &mut self.cover else { return false };
+        let Some(volume) = drives.volume(queued(self.index).drive) else { return false };
+        let done = match &self.stream {
+            None => decoder.step(volume, COVER_TICK_MS, || false),
+            Some(stream) if stream.comfortable() && !stream.urgent() => decoder.step(volume, COVER_TICK_MS, || stream.urgent()),
+            Some(_) => {
+                decoder.note_skipped();
+                return true;
+            }
+        };
         if done {
             self.cover_size = Some(decoder.size());
             self.cover = None;
+        }
+        !done
+    }
+
+    /// Demande au lecteur un changement, appliqué à son prochain passage (`tick`). Les écrans
+    /// n'ont plus à lui fournir supports et réglages.
+    pub fn send(&mut self, command: Command) {
+        if self.commands_len < MAX_COMMANDS {
+            self.commands[self.commands_len] = Some(command);
+            self.commands_len += 1;
+        }
+    }
+
+    fn apply(&mut self, command: Command, drives: &mut Drives, settings: &mut Settings) {
+        match command {
+            Command::TogglePause => self.paused = !self.paused,
+            Command::Next => self.next(drives, settings),
+            Command::Previous => self.previous(drives, settings),
+            Command::Hold(held) => self.held = held,
+            Command::Seek(position_ms) => self.seek(position_ms),
         }
     }
 
@@ -359,48 +412,29 @@ impl Player {
         set_speed(false);
     }
 
-    /// Fait avancer la lecture. À appeler sans cesse, et enchaîne les morceaux.
+    /// Fait avancer la lecture. À appeler sans cesse : applique les commandes reçues, sert
+    /// le son et enchaîne les morceaux.
     pub fn tick(&mut self, drives: &mut Drives, settings: &mut Settings) {
+        for i in 0..self.commands_len {
+            if let Some(command) = self.commands[i].take() {
+                self.apply(command, drives, settings);
+            }
+        }
+        self.commands_len = 0;
         self.advance(drives, settings);
     }
 
     fn advance(&mut self, drives: &mut Drives, settings: &mut Settings) {
-        let Some(stream) = &mut self.stream else { return self.step_cover(drives) };
+        let Some(stream) = &mut self.stream else { return };
         let Some(volume) = drives.volume(queued(self.index).drive) else { return self.stop() };
         // Tant qu'il y a du travail, on enchaîne : sur le vrai lecteur, l'interface ne rend la
         // main que toutes les dizaines de ms, et un seul passage par tour hachait le son.
-        // Borné pour que les touches restent réactives.
-        //
-        // La pochette prend les creux : seulement avec assez de réserve (`comfortable`, au
-        // début d'un morceau elle est vide et le son coupait), et elle rend la main dès que le
-        // cœur 1 attend quelque chose (`urgent`). Par pas fixes faits à part du son, le cœur 1
-        // restait sans travail pendant chaque pas, la réserve baissait, et la moitié des tours
-        // sautaient la pochette : 7,7 s pour 1,2 s de calcul sur le vrai lecteur.
+        // Borné pour que les touches restent réactives. La pochette passe à part (`step_cover`).
         let held = self.paused || self.held;
         let start = clock::now_ms();
-        let budget = if self.cover.is_some() { COVER_TICK_MS } else { PUMP_BUDGET_MS };
-        let mut stepped = false;
         let mut playing = stream.pump(volume, held);
-        while playing && clock::now_ms().wrapping_sub(start) < budget {
-            let cover_turn = self.cover.is_some() && stream.comfortable() && !stream.urgent();
-            if !cover_turn {
-                if !stream.busy() {
-                    break;
-                }
-                playing = stream.pump(volume, held);
-                continue;
-            }
-            let Some(decoder) = &mut self.cover else { break };
-            stepped = true;
-            let left = budget.saturating_sub(clock::now_ms().wrapping_sub(start));
-            let done = decoder.step(volume, left, || stream.urgent());
-            if done {
-                self.cover_size = Some(decoder.size());
-                self.cover = None;
-            }
-        }
-        if let (false, Some(decoder)) = (stepped, &mut self.cover) {
-            decoder.note_skipped();
+        while playing && stream.busy() && clock::now_ms().wrapping_sub(start) < PUMP_BUDGET_MS {
+            playing = stream.pump(volume, held);
         }
         if playing {
             return;
@@ -414,11 +448,7 @@ impl Player {
         }
     }
 
-    pub fn toggle_pause(&mut self) {
-        self.paused = !self.paused;
-    }
-
-    pub fn next(&mut self, drives: &mut Drives, settings: &mut Settings) {
+    fn next(&mut self, drives: &mut Drives, settings: &mut Settings) {
         if self.count != 0 {
             self.index = playlist::next(self.index, self.count, playlist::mode(settings));
             self.start(drives, settings, false);
@@ -426,7 +456,7 @@ impl Player {
     }
 
     /// Revient au début du morceau, ou au précédent si on vient de le commencer.
-    pub fn previous(&mut self, drives: &mut Drives, settings: &mut Settings) {
+    fn previous(&mut self, drives: &mut Drives, settings: &mut Settings) {
         let position = self.stream.as_ref().map_or(0, |stream| stream.position_ms());
         if position >= RESTART_AFTER_MS {
             return self.seek(0);
@@ -437,12 +467,7 @@ impl Player {
         }
     }
 
-    /// Coupe ou rétablit le son pendant un appui sur avance rapide.
-    pub fn hold(&mut self, held: bool) {
-        self.held = held;
-    }
-
-    pub fn seek(&mut self, position_ms: u32) {
+    fn seek(&mut self, position_ms: u32) {
         if let Some(stream) = &mut self.stream {
             stream.seek(position_ms);
         }

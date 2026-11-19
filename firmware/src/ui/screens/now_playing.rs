@@ -1,6 +1,7 @@
 //! Onglet Lecture : montre le morceau en cours, reprend le dernier lancé, ou à défaut ouvre
 //! la médiathèque. La reprise et le retour restent dans la liste d'où vient le morceau :
 //! dossier, album ou liste de lecture.
+use crate::engine::playback::player::Command;
 use super::player::{self, Exit};
 use super::{browser, library};
 use crate::engine::library::m3u;
@@ -46,7 +47,7 @@ fn resume(ctx: &mut Context) -> bool {
     if !same && (!resume_folder(ctx, track) || !ctx.player.is_active()) {
         return false;
     }
-    ctx.player.seek(track.position_ms);
+    ctx.player.send(Command::Seek(track.position_ms));
     ctx.player.is_active()
 }
 

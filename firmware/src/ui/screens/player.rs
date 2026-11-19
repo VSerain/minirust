@@ -7,6 +7,7 @@
 //! liste, ou à l'accueil en appui long.
 use super::clock as clock_screen;
 use super::{menu, music_settings, usb, volume};
+use crate::engine::playback::player::Command;
 use crate::engine::storage::settings::Choice;
 use crate::resources::glyphs::Font;
 use crate::resources::texts::Label;
@@ -262,8 +263,8 @@ fn seek_step(ctx: &mut Context, view: &mut View, forward: bool) {
     let at = view.seeking.unwrap_or(start) + if forward { SEEK_STEP_MS } else { -SEEK_STEP_MS };
     if at >= duration {
         view.seeking = Some(0);
-        ctx.player.next(&mut ctx.drives, &mut ctx.settings);
-        ctx.player.hold(true);
+        ctx.player.send(Command::Next);
+        ctx.player.send(Command::Hold(true));
         return;
     }
     view.seeking = Some(at.max(0));
@@ -271,16 +272,16 @@ fn seek_step(ctx: &mut Context, view: &mut View, forward: bool) {
 
 fn end_seek(ctx: &mut Context, view: &mut View) {
     if let Some(position) = view.seeking.take() {
-        ctx.player.seek(position as u32);
+        ctx.player.send(Command::Seek(position as u32));
     }
-    ctx.player.hold(false);
+    ctx.player.send(Command::Hold(false));
 }
 
 fn change_track(ctx: &mut Context, plus_key: bool) {
     if plus_key {
-        ctx.player.previous(&mut ctx.drives, &mut ctx.settings);
+        ctx.player.send(Command::Previous);
     } else {
-        ctx.player.next(&mut ctx.drives, &mut ctx.settings);
+        ctx.player.send(Command::Next);
     }
 }
 
@@ -356,7 +357,7 @@ pub fn run(ctx: &mut Context) -> Exit {
         }
         match gesture {
             Some(Gesture::Click(Key::Play)) => {
-                ctx.player.toggle_pause();
+                ctx.player.send(Command::TogglePause);
                 if on {
                     draw_state(ctx, view.layout.background);
                 }
@@ -364,7 +365,7 @@ pub fn run(ctx: &mut Context) -> Exit {
             Some(Gesture::Click(key @ (Key::Plus | Key::Minus))) => press(ctx, &mut view, key_mode(ctx)[ON_CLICK], key == Key::Plus),
             Some(Gesture::DoubleClick(key @ (Key::Plus | Key::Minus))) => press(ctx, &mut view, key_mode(ctx)[ON_DOUBLE], key == Key::Plus),
             Some(Gesture::Long(key @ (Key::Plus | Key::Minus))) => match key_mode(ctx)[ON_LONG] {
-                Action::Seek => ctx.player.hold(true),
+                Action::Seek => ctx.player.send(Command::Hold(true)),
                 _ => change_track(ctx, key == Key::Plus),
             },
             Some(Gesture::Repeat(key @ (Key::Plus | Key::Minus))) if key_mode(ctx)[ON_LONG] == Action::Seek => {

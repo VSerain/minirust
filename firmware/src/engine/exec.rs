@@ -22,10 +22,12 @@ pub enum Task {
     /// Veille de l'écran, arrêt automatique, minuterie.
     Timers,
     Battery,
+    /// Fond : décodage de la pochette, dans les creux du son.
+    Cover,
 }
 
-pub const TASKS: [Task; COUNT] = [Task::Console, Task::Sound, Task::Keys, Task::Bluetooth, Task::Timers, Task::Battery];
-const COUNT: usize = 6;
+pub const TASKS: [Task; COUNT] = [Task::Console, Task::Sound, Task::Keys, Task::Bluetooth, Task::Timers, Task::Battery, Task::Cover];
+const COUNT: usize = 7;
 
 impl Task {
     const fn bit(self) -> u8 {
@@ -152,7 +154,7 @@ mod stats {
         }
 
         /// Toutes les deux secondes : `TACHES`, puis pour chaque tâche (console, son, touches,
-        /// Bluetooth, minuteries, batterie) son temps en ms et son plus long passage en µs,
+        /// Bluetooth, minuteries, batterie, pochette) son temps en ms et son plus long passage en µs,
         /// puis le sommeil, le reste (dessin des écrans et attentes actives) et le nombre de
         /// passages du son, sur une fenêtre de `FEN` ms.
         fn report(&mut self) {
@@ -172,7 +174,7 @@ mod stats {
             values[2 * COUNT + 1] = outside / US_PER_MS;
             values[2 * COUNT + 2] = self.runs;
             values[2 * COUNT + 3] = window / US_PER_MS;
-            trace::status("TACHES CONS SON TOUCH BT MIN BATT (ms, max us) DORT HORS TOURS FEN", &values);
+            trace::status("TACHES CONS SON TOUCH BT MIN BATT POCH (ms, max us) DORT HORS TOURS FEN", &values);
             *self = Stats::new();
             self.window_started = now;
         }
