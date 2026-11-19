@@ -2,6 +2,7 @@
 //!
 //! Tout passe par des trames ASCII commençant par `C`, voir `docs/HARDWARE_API.md`. `poll`
 //! s'appelle en boucle, sans jamais attendre.
+use crate::engine::trace;
 use crate::resources::texts::Label;
 use core::sync::atomic::{AtomicBool, Ordering};
 use echo_sdk::{bluetooth, clock};
@@ -109,6 +110,7 @@ impl Bluetooth {
         if on == is_on() {
             return;
         }
+        trace::step(if on { "BT: MODULE ALLUME" } else { "BT: MODULE ETEINT" });
         POWERED.store(on, Ordering::Relaxed);
         bluetooth::power(on);
         (self.ready, self.wants_scan, self.scanning, self.length) = (false, false, false, 0);
@@ -142,12 +144,12 @@ impl Bluetooth {
     pub fn connect(&mut self, device: Device) {
         self.connection = Connection::Pending;
         self.paired = Some(device);
-        bluetooth::send(CONNECT_HEAD);
-        bluetooth::send(&device.address);
+        send(CONNECT_HEAD);
+        send(&device.address);
     }
 
     pub fn disconnect(&mut self) {
-        bluetooth::send(DISCONNECT);
+        send(DISCONNECT);
     }
 
     /// Rappelle un appareil déjà connecté, dès que le module est prêt.
@@ -202,7 +204,16 @@ impl Bluetooth {
         if !is_on() {
             return;
         }
+        // Version `etapes` : tout ce qui arrive part sur le port série (`BT<`), trame ou pas.
+        let mut seen = [0u8; SEEN_BYTES];
+        let mut seen_len = 0;
         while let Some(byte) = bluetooth::receive() {
+            if seen_len == SEEN_BYTES {
+                trace::bytes("BT<", &seen);
+                seen_len = 0;
+            }
+            seen[seen_len] = byte;
+            seen_len += 1;
             if self.length == 0 && byte != b'C' {
                 continue;
             }
@@ -215,20 +226,30 @@ impl Bluetooth {
                 self.length = 0;
             }
         }
+        trace::bytes("BT<", &seen[..seen_len]);
         if let (true, true, Some(device)) = (self.ready, self.wants_reconnect, self.paired) {
             self.wants_reconnect = false;
             self.connection = Connection::Pending;
-            bluetooth::send(RECONNECT_HEAD);
-            bluetooth::send(&device.address);
+            send(RECONNECT_HEAD);
+            send(&device.address);
         }
         if self.ready && self.wants_scan {
             self.wants_scan = false;
-            bluetooth::send(SCAN);
+            send(SCAN);
         }
         let now = clock::now_ms();
         if self.ready && now.wrapping_sub(self.next_status) as i32 >= 0 {
             self.next_status = now + STATUS_EVERY_MS;
-            bluetooth::send(STATUS);
+            send(STATUS);
         }
     }
+}
+
+/// Octets reçus regroupés par ligne de trace.
+const SEEN_BYTES: usize = 48;
+
+/// Envoie une trame au module ; en version `etapes`, elle part aussi sur le port série (`BT>`).
+fn send(frame: &[u8]) {
+    trace::bytes("BT>", frame);
+    bluetooth::send(frame);
 }

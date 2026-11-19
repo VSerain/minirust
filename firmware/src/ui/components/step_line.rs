@@ -66,3 +66,42 @@ pub fn draw_values(label: &'static str, values: &[u32]) {
 pub fn draw_status(label: &'static str, values: &[u32]) {
     to_usb(label, values);
 }
+
+/// Octets par ligne de `draw_bytes`.
+const BYTES_PER_LINE: usize = 24;
+
+/// « ms LIBELLÉ 43 51 30 … |CQ0…| » : des octets échangés, en hexadécimal puis en texte.
+pub fn draw_bytes(label: &'static str, bytes: &[u8]) {
+    if !usb::started() {
+        return;
+    }
+    for chunk in bytes.chunks(BYTES_PER_LINE) {
+        let mut text = [0u8; 160];
+        let mut at = 0;
+        push_number(&mut text, &mut at, clock::now_ms());
+        let mut put = |b: u8, at: &mut usize| {
+            if *at < text.len() - 2 {
+                text[*at] = b;
+                *at += 1;
+            }
+        };
+        put(b' ', &mut at);
+        for b in label.bytes() {
+            put(b, &mut at);
+        }
+        for b in chunk {
+            put(b' ', &mut at);
+            put(b"0123456789ABCDEF"[(b >> 4) as usize], &mut at);
+            put(b"0123456789ABCDEF"[(b & 15) as usize], &mut at);
+        }
+        put(b' ', &mut at);
+        put(b'|', &mut at);
+        for &b in chunk {
+            put(if (0x20..0x7F).contains(&b) { b } else { b'.' }, &mut at);
+        }
+        put(b'|', &mut at);
+        text[at..at + 2].copy_from_slice(b"\r\n");
+        usb::write(&text[..at + 2]);
+        usb::poll();
+    }
+}

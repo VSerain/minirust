@@ -41,3 +41,20 @@ pub fn step(label: &'static str) {
         show(label);
     }
 }
+
+static mut SHOW_BYTES: Option<fn(&'static str, &[u8])> = None;
+
+/// Choisit qui affiche les octets échangés (`bytes`).
+pub fn show_bytes_with(show: fn(&'static str, &[u8])) {
+    unsafe { core::ptr::addr_of_mut!(SHOW_BYTES).write_volatile(Some(show)) };
+}
+
+/// Des octets échangés avec un périphérique, par exemple les trames du module Bluetooth.
+pub fn bytes(label: &'static str, bytes: &[u8]) {
+    if !cfg!(feature = "etapes") || bytes.is_empty() {
+        return;
+    }
+    if let Some(show) = unsafe { core::ptr::addr_of!(SHOW_BYTES).read_volatile() } {
+        show(label, bytes);
+    }
+}

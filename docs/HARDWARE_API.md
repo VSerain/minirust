@@ -813,6 +813,22 @@ compte depuis son démarrage (`firmware/src/engine/time.rs`).
 
 ## Bluetooth (UART1 `0x400B0000`, alimentation GPIO2.7)
 
+Mise en route de l'origine en activant le Bluetooth (relevée dans l'émulateur sur MINIV400, à
+reproduire telle quelle : l'émulateur ignore broches et horloges, le vrai lecteur non) :
+
+1. GRF `0x40` = `0xC0000000` : GPIO2.7 (alimentation du module) en GPIO.
+2. GRF `0x48` = `0x000C0000`, `0x00030000` (GPIO2.8 et 2.9 en GPIO), GRF `0xBC` = `0x02000000`,
+   puis GRF `0x48` = `0x00030001`, `0x000C0004` : **GPIO2.8 et 2.9 en fonction 1, TX et RX de l'UART1**.
+3. CRU `0xC0` = `0x01000100` puis `0x01000000` : reset de l'UART1 (bit 8).
+4. CRU `0x84` = `0x20000000` (bit 13) et `0xA0` = `0x02000000` (bit 9) : horloges de l'UART1.
+5. CRU `0x38` = `0x00C00040` puis `0x003F0000` : horloge de l'UART sur le quartz, sans division.
+6. UART : `0x88` = 7, `IER` = 0, `0xA8` = 1, `MCR` = 0, `0x98` = 1, `0x9C` = 0, `0xA0` = 0, `LCR` = 3,
+   `LCR` = `0x83`, `DLL` = `0x0D`, `DLH` = 0, `LCR` = 3, `0x88` = 6, `IER` = 1. 24 MHz / 16 / 13 ≈ 115 200 bauds.
+7. GPIO2.7 à 1 : le module s'allume.
+
+Avant le 19/11/2026, seuls la vitesse (6) et l'alimentation (7) étaient faits : sur le vrai lecteur, le
+module ne trouvait aucun appareil (à confirmer une fois la séquence complète essayée).
+
 Trames relevées sur le firmware d'origine, avec le module simulé de l'émulateur. `<adr>` = 6 octets.
 
 | Sens | Trame | Sens de la trame |
