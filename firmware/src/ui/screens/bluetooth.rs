@@ -2,13 +2,11 @@
 //! rendu.
 use crate::engine::bluetooth::{Connection, Device, MAX_DEVICES};
 use crate::resources::texts::Label;
-use crate::resources::{Image, Text};
+use crate::resources::Text;
 use crate::resources::Pack;
-use crate::ui::components::background::Backdrop;
 use crate::ui::components::dialog;
-use crate::ui::components::list::{self, ListLayer, ListView, Panel, Rows};
+use crate::ui::components::list::{self, ListFrame, ListLayer, ListView, Panel, Rows};
 use crate::ui::components::marquee::{self, Marquee};
-use crate::ui::components::status_bar::StatusBar;
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
@@ -58,8 +56,7 @@ enum Mode {
 
 struct BluetoothScreen {
     mode: Mode,
-    backdrop: Backdrop,
-    status: StatusBar,
+    frame: ListFrame,
     list: ListView,
     names: [Label; MAX_DEVICES],
     count: usize,
@@ -75,8 +72,7 @@ impl BluetoothScreen {
     fn new(ctx: &mut Context, mode: Mode, title: Text) -> BluetoothScreen {
         BluetoothScreen {
             mode,
-            backdrop: Backdrop(Image::ListBackground),
-            status: StatusBar { volume: ctx.settings.volume, title: ctx.text(title), playing: ctx.player.is_active() },
+            frame: ListFrame::new(ctx, ctx.text(title)),
             list: ListView::new(Panel::Left, 0),
             names: [Label::EMPTY; MAX_DEVICES],
             count: 0,
@@ -89,7 +85,7 @@ impl BluetoothScreen {
 
     /// Tout est à redessiner : comme l'origine, la barre d'état et la liste sont reprises.
     fn redraw(&mut self, ctx: &mut Context, title: Text, dirty: &mut Dirty) {
-        self.status = StatusBar { volume: ctx.settings.volume, title: ctx.text(title), playing: ctx.player.is_active() };
+        self.frame = ListFrame::new(ctx, ctx.text(title));
         self.name = (self.mode == Mode::Search && self.list.cursor < self.count)
             .then(|| Marquee::new(list::text_zone(Panel::Left, self.list.cursor, NAME_OFFSET, NAME_WIDTH), self.names[self.list.cursor]));
         dirty.add(Rect::SCREEN);
@@ -124,8 +120,7 @@ impl BluetoothScreen {
 
 impl Layers for BluetoothScreen {
     fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
-        visit(&self.backdrop);
-        visit(&self.status);
+        self.frame.layers(visit);
         visit(&ListLayer { view: &self.list, rows: &Names(&self.names[..self.count]) });
         if let Some(name) = &self.name {
             visit(name);

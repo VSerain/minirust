@@ -102,3 +102,39 @@ impl crate::ui::render::Component for Marquee {
         Marquee::draw(self, pack);
     }
 }
+
+/// Le nom de la ligne choisie, qui défile s'il est trop long. Il ne se dessine qu'à partir de
+/// son premier pas : avant, la ligne garde sa barre de sélection d'origine sous le texte.
+pub struct Scrolling {
+    marquee: Marquee,
+    started: bool,
+    next_step: u32,
+}
+
+impl Scrolling {
+    pub fn new(zone: Zone, text: Label) -> Scrolling {
+        Scrolling { marquee: Marquee::new(zone, text), started: false, next_step: echo_sdk::clock::now_ms() + STEP_MS }
+    }
+
+    /// À chaque passage : avance d'un pas quand c'est l'heure, et signale sa zone.
+    pub fn tick(&mut self, dirty: &mut crate::ui::render::Dirty) {
+        let now = echo_sdk::clock::now_ms();
+        if now.wrapping_sub(self.next_step) as i32 >= 0 {
+            self.next_step = now + STEP_MS;
+            if self.marquee.advance() {
+                self.started = true;
+                dirty.add(crate::ui::render::Component::area(&self.marquee));
+            }
+        }
+    }
+}
+
+impl crate::ui::render::Component for Scrolling {
+    fn area(&self) -> display::Rect {
+        if self.started { crate::ui::render::Component::area(&self.marquee) } else { display::Rect::default() }
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        self.marquee.draw(pack);
+    }
+}

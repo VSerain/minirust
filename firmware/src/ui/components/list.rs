@@ -200,3 +200,56 @@ impl crate::ui::render::Component for ListLayer<'_> {
         self.view.draw(pack, self.rows);
     }
 }
+
+/// Le cadre commun des écrans de liste : fond des listes et barre d'état avec un titre.
+pub struct ListFrame {
+    backdrop: crate::ui::components::background::Backdrop,
+    pub status: crate::ui::components::status_bar::StatusBar,
+}
+
+impl ListFrame {
+    pub fn new(ctx: &crate::ui::context::Context, title: crate::resources::texts::Label) -> ListFrame {
+        ListFrame {
+            backdrop: crate::ui::components::background::Backdrop(Image::ListBackground),
+            status: crate::ui::components::status_bar::StatusBar { volume: ctx.settings.volume, title, playing: ctx.player.is_active() },
+        }
+    }
+
+    /// Reprend volume et lecture, qui ont pu changer pendant un autre écran.
+    pub fn refresh(&mut self, ctx: &crate::ui::context::Context) {
+        self.status.volume = ctx.settings.volume;
+        self.status.playing = ctx.player.is_active();
+    }
+
+    pub fn layers(&self, visit: &mut dyn FnMut(&dyn crate::ui::render::Component)) {
+        visit(&self.backdrop);
+        visit(&self.status);
+    }
+}
+
+/// Libellés de la page affichée d'une liste, lus d'avance : un composant ne lit rien en se
+/// dessinant (titres, noms de fichiers, textes des menus).
+pub struct PageLabels {
+    pub first: usize,
+    pub labels: [crate::resources::texts::Label; VISIBLE_ROWS],
+}
+
+impl PageLabels {
+    pub const fn new() -> PageLabels {
+        PageLabels { first: 0, labels: [crate::resources::texts::Label::EMPTY; VISIBLE_ROWS] }
+    }
+
+    /// Relit la page qui contient `cursor`, pour `count` éléments.
+    pub fn load(&mut self, cursor: usize, count: usize, mut label: impl FnMut(usize) -> crate::resources::texts::Label) {
+        self.first = page_start(cursor);
+        for row in 0..VISIBLE_ROWS {
+            let index = self.first + row;
+            self.labels[row] = if index < count { label(index) } else { crate::resources::texts::Label::EMPTY };
+        }
+    }
+
+    /// Libellé de l'élément `index`, s'il est dans la page.
+    pub fn get(&self, index: usize) -> &crate::resources::texts::Label {
+        &self.labels[(index - self.first).min(VISIBLE_ROWS - 1)]
+    }
+}

@@ -14,7 +14,7 @@ use crate::engine::tags::Tags;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Text};
 use crate::resources::Pack;
-use crate::ui::components::list::{self, ListLayer, ListView, Panel, RowState, Rows};
+use crate::ui::components::list::{self, ListLayer, ListView, PageLabels, Panel, RowState, Rows};
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
@@ -156,8 +156,7 @@ impl Frame for super::drive_select::DrivesFrame {
 
 /// Titres de la page affichée, lus d'avance.
 struct Titles<'a> {
-    first: usize,
-    labels: &'a [Label; VISIBLE_ROWS],
+    page: &'a PageLabels,
     count: usize,
 }
 
@@ -168,7 +167,7 @@ impl Rows for Titles<'_> {
 
     fn draw(&self, pack: &mut Pack, panel: Panel, row: usize, index: usize, selected: bool) {
         list::draw_image_at(pack, panel, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
-        list::append(panel, row, LABEL_OFFSET, self.labels[index - self.first].as_slice(), theme::row_text(selected), LABEL_WIDTH);
+        list::append(panel, row, LABEL_OFFSET, self.page.get(index).as_slice(), theme::row_text(selected), LABEL_WIDTH);
     }
 }
 
@@ -177,30 +176,24 @@ struct PlaylistScreen<'a> {
     place: TrackRef,
     count: usize,
     list: ListView,
-    first: usize,
-    labels: [Label; VISIBLE_ROWS],
+    page: PageLabels,
     home: bool,
 }
 
 impl PlaylistScreen<'_> {
     /// « Aléatoire », puis les titres de la page du curseur.
     fn load_page(&mut self, ctx: &mut Context) {
-        self.first = list::page_start(self.list.cursor);
-        for row in 0..VISIBLE_ROWS {
-            let index = self.first + row;
-            self.labels[row] = match index {
-                0 => ctx.text(SHUFFLE),
-                _ if index <= self.count => title(ctx, tracks()[index - 1]),
-                _ => Label::EMPTY,
-            };
-        }
+        self.page.load(self.list.cursor, self.count + 1, |index| match index {
+            0 => ctx.text(SHUFFLE),
+            _ => title(ctx, tracks()[index - 1]),
+        });
     }
 }
 
 impl Layers for PlaylistScreen<'_> {
     fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
         self.frame.layers(visit);
-        visit(&ListLayer { view: &self.list, rows: &Titles { first: self.first, labels: &self.labels, count: self.count + 1 } });
+        visit(&ListLayer { view: &self.list, rows: &Titles { page: &self.page, count: self.count + 1 } });
     }
 }
 
@@ -252,7 +245,7 @@ impl Screen for PlaylistScreen<'_> {
 /// Renvoie vrai s'il faut remonter à l'accueil.
 pub fn run_over(ctx: &mut Context, place: TrackRef, frame: &mut dyn Frame) -> bool {
     let count = load(ctx, place);
-    let mut screen = PlaylistScreen { frame, place, count, list: ListView::new(Panel::Right, 0), first: 0, labels: [Label::EMPTY; VISIBLE_ROWS], home: false };
+    let mut screen = PlaylistScreen { frame, place, count, list: ListView::new(Panel::Right, 0), page: PageLabels::new(), home: false };
     screen.load_page(ctx);
     navigator::run(ctx, &mut screen);
     screen.home

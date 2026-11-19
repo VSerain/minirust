@@ -11,13 +11,12 @@ use crate::resources::texts::Label;
 use crate::resources::Image;
 use crate::resources::Pack;
 use crate::ui::components::list::{self, ListLayer, ListView, Panel, Rows};
-use crate::ui::components::marquee::{self, Marquee};
+use crate::ui::components::marquee::Scrolling;
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme::{self, VISIBLE_ROWS};
 use drive_select::DrivesFrame;
-use echo_sdk::clock;
 use echo_sdk::display::Rect;
 use echo_sdk::keys::Key;
 
@@ -80,23 +79,6 @@ impl Rows for FileRows<'_> {
     }
 }
 
-/// Nom de la ligne choisie, qui défile s'il est trop long. Il ne se dessine qu'à partir de
-/// son premier pas : avant, la ligne garde sa barre de sélection d'origine sous le texte.
-struct Scrolling {
-    marquee: Marquee,
-    started: bool,
-}
-
-impl Component for Scrolling {
-    fn area(&self) -> Rect {
-        if self.started { self.marquee.area() } else { Rect::default() }
-    }
-
-    fn draw(&self, pack: &mut Pack) {
-        self.marquee.draw(pack);
-    }
-}
-
 struct BrowserScreen {
     frame: DrivesFrame,
     files: ListView,
@@ -105,7 +87,6 @@ struct BrowserScreen {
     location: Location,
     folder: Folder,
     name: Scrolling,
-    next_step: u32,
     home: bool,
 }
 
@@ -127,8 +108,7 @@ impl BrowserScreen {
         let cursor = self.files.cursor;
         let label = if cursor >= self.first && cursor < self.first + VISIBLE_ROWS { self.page[cursor - self.first].name } else { Label::EMPTY };
         let row = cursor - list::page_start(cursor);
-        self.name = Scrolling { marquee: Marquee::new(list::text_zone(Panel::Right, row, NAME_OFFSET, NAME_WIDTH), label), started: false };
-        self.next_step = clock::now_ms() + marquee::STEP_MS;
+        self.name = Scrolling::new(list::text_zone(Panel::Right, row, NAME_OFFSET, NAME_WIDTH), label);
     }
 
     /// Recharge le dossier en cours, place le curseur, et tout est à redessiner.
@@ -214,14 +194,7 @@ impl Screen for BrowserScreen {
         let key = match event {
             Event::Key(key) => key,
             _ => {
-                let now = clock::now_ms();
-                if now.wrapping_sub(self.next_step) as i32 >= 0 {
-                    self.next_step = now + marquee::STEP_MS;
-                    if self.name.marquee.advance() {
-                        self.name.started = true;
-                        dirty.add(self.name.area());
-                    }
-                }
+                self.name.tick(dirty);
                 return Nav::Stay;
             }
         };
@@ -275,8 +248,7 @@ pub fn run(ctx: &mut Context, location: Location) -> Flow {
         page: [NO_ROW; VISIBLE_ROWS],
         location,
         folder,
-        name: Scrolling { marquee: Marquee::new(list::text_zone(Panel::Right, 0, NAME_OFFSET, NAME_WIDTH), Label::EMPTY), started: false },
-        next_step: 0,
+        name: Scrolling::new(list::text_zone(Panel::Right, 0, NAME_OFFSET, NAME_WIDTH), Label::EMPTY),
         home: false,
     };
     let cursor = start_cursor(ctx, &screen.folder, screen.location.current().cursor);

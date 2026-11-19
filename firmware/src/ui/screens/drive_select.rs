@@ -5,9 +5,7 @@ use crate::engine::storage::drives::Drive;
 use crate::engine::storage::location::Location;
 use crate::resources::texts::Label;
 use crate::resources::Pack;
-use crate::ui::components::background::Backdrop;
-use crate::ui::components::list::{self, ListLayer, ListView, Panel, RowState, Rows};
-use crate::ui::components::status_bar::StatusBar;
+use crate::ui::components::list::{self, ListFrame, ListLayer, ListView, Panel, RowState, Rows};
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{Component, Dirty, Layers};
@@ -46,8 +44,7 @@ impl Rows for DriveRows<'_> {
 /// Cadre commun au choix du support, à l'explorateur et aux listes de lecture ouvertes
 /// depuis lui : fond, barre d'état et supports à gauche, le choisi en surbrillance.
 pub struct DrivesFrame {
-    backdrop: Backdrop,
-    status: StatusBar,
+    frame: ListFrame,
     pub list: ListView,
     names: [Label; 2],
     count: usize,
@@ -56,8 +53,7 @@ pub struct DrivesFrame {
 impl DrivesFrame {
     pub fn new(ctx: &mut Context, title: Text, selected: Drive) -> DrivesFrame {
         let mut frame = DrivesFrame {
-            backdrop: Backdrop(Image::ListBackground),
-            status: StatusBar { volume: 0, title: ctx.text(title), playing: false },
+            frame: ListFrame::new(ctx, ctx.text(title)),
             list: ListView::new(Panel::Left, DRIVES.iter().position(|(d, _)| *d == selected).unwrap_or(0)),
             names: DRIVES.map(|(_, name)| ctx.text(name)),
             count: 1,
@@ -68,16 +64,14 @@ impl DrivesFrame {
 
     /// Reprend ce qui a pu changer pendant un autre écran : volume, lecture, carte.
     pub fn refresh(&mut self, ctx: &Context) {
-        self.status.volume = ctx.settings.volume;
-        self.status.playing = ctx.player.is_active();
+        self.frame.refresh(ctx);
         self.count = if ctx.drives.card_inserted() { DRIVES.len() } else { 1 };
     }
 }
 
 impl Layers for DrivesFrame {
     fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
-        visit(&self.backdrop);
-        visit(&self.status);
+        self.frame.layers(visit);
         // Sans carte, seule la mémoire interne est listée : si la carte était choisie, rien
         // n'est surligné, comme avant.
         visit(&ListLayer { view: &self.list, rows: &DriveRows { names: &self.names, count: self.count } });
