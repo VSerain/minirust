@@ -77,7 +77,9 @@ def read_until(fd, wanted, timeout):
         while b'\n' in buffer:
             line, buffer = buffer.split(b'\n', 1)
             text = line.decode('utf-8', 'replace').strip()
-            if text.startswith('= '):
+            if not text.startswith('= '):
+                print('  ', text)
+            else:
                 print('  lecteur :', text[2:])
                 if text[2:].startswith(wanted):
                     return text[2:]
@@ -101,7 +103,7 @@ def main():
     end = time.time() + DRAIN
     while time.time() < end:
         if select.select([fd], [], [], 0.1)[0]:
-            os.read(fd, 4096)
+            sys.stdout.write(os.read(fd, 4096).decode('utf-8', 'replace'))
             end = max(end, time.time() + 0.3)
     os.write(fd, command.encode() + b'\r\n')
     read_until(fd, ('pret', 'charger'), REPLY_TIMEOUT)

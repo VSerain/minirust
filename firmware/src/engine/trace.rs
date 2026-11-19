@@ -1,7 +1,7 @@
 //! Étapes nommées, pour savoir où le vrai lecteur se fige (version `etapes` seulement).
 //!
 //! Le moteur annonce une étape juste avant de l'exécuter ; l'interface, si elle l'a demandé,
-//! l'écrit en bas de l'écran. Un lecteur figé montre ainsi la dernière étape commencée. Sans
+//! l'envoie sur le port série USB. Un lecteur figé laisse ainsi sa dernière étape au PC. Sans
 //! la fonction `etapes`, rien n'est enregistré et `step` ne fait rien.
 static mut SHOW: Option<fn(&'static str)> = None;
 static mut SHOW_VALUES: Option<fn(&'static str, &[u32])> = None;
@@ -16,7 +16,7 @@ pub fn show_with(show: fn(&'static str), values: fn(&'static str, &[u32]), statu
     }
 }
 
-/// Un relevé qui se met à jour en continu : écrit sans attendre de touche.
+/// Un relevé qui se met à jour en continu.
 pub fn status(label: &'static str, values: &[u32]) {
     if let Some(show) = unsafe { core::ptr::addr_of!(SHOW_STATUS).read_volatile() } {
         show(label, values);

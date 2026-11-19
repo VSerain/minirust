@@ -224,7 +224,9 @@ impl Stream {
         }
         // On attend un bloc entier : repartir sur trois fois rien casserait le son à nouveau.
         if finished || self.sink.ring.len() >= dma::MAX_BLOCK as usize {
-            if !self.flowing {
+            // Seulement au vrai départ : en fin de morceau, `flowing` repasse à faux à chaque
+            // tour tant que l'anneau se vide, et la ligne se répétait sans fin.
+            if !self.flowing && !finished {
                 trace::step("SON LANCE (DMA)");
             }
             feeder::resume();
