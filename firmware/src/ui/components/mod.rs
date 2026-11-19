@@ -10,7 +10,6 @@ pub mod format_line;
 pub mod list;
 pub mod lyrics_panel;
 pub mod marquee;
-pub mod option_list;
 pub mod player_status;
 pub mod progress_bar;
 pub mod quality_badge;

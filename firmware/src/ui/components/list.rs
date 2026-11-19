@@ -68,12 +68,6 @@ pub fn draw_empty(pack: &mut Pack, panel: Panel, row: usize, state: RowState) {
     };
 }
 
-/// Efface tout le panneau : les six lignes d'un coup, sans le reste de l'écran.
-pub fn clear_panel(pack: &mut Pack, panel: Panel) {
-    let (_, x, width) = panel.bar();
-    pack.draw_part(Image::ListBackground, x, FIRST_BAR, width, BAR_HEIGHT * VISIBLE_ROWS as u16);
-}
-
 /// Vrai si passer de la ligne `previous` à `cursor` garde la même page : seules ces deux
 /// lignes sont alors à redessiner. Tout redessiner à chaque pas prenait plusieurs centaines
 /// de ms sur le vrai lecteur : la liste clignotait, et le son coupait.
