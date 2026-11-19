@@ -52,8 +52,30 @@ pub enum Connection {
     Failed,
 }
 
+/// Ce que le module croit de la lecture côté casque (AVRCP), comme l'origine le suit
+/// (`0x0301C824`) : on ne lui redit pas ce qu'il sait déjà.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Remote {
+    Unknown,
+    Paused,
+    Playing,
+}
+
+/// Lecture et pause vers le module : « C », 0x86 ou 0x87, « 00 », 0. Relevées dans le code de
+/// l'origine (overlays 27 et 33), envoyées seulement si le module s'est annoncé par `CV15`.
+/// Sans elles, sur le vrai lecteur, un morceau lancé depuis le lecteur restait muet dans le
+/// casque jusqu'à un appui sur sa touche lecture. Le module simulé, qui dit `CV1`, ne les
+/// faisait jamais apparaître.
+const PLAY: &[u8] = &[b'C', 0x86, b'0', b'0', 0];
+const PAUSE: &[u8] = &[b'C', 0x87, b'0', b'0', 0];
+
 pub struct Bluetooth {
     ready: bool,
+    /// Le module s'est annoncé par `CV15` : il comprend lecture et pause (`PLAY`, `PAUSE`).
+    playback_commands: bool,
+    /// La trame précédente était `CV1` : un « 5 » qui suit en fait `CV15`.
+    after_version: bool,
+    remote: Remote,
     wants_scan: bool,
     scanning: bool,
     devices: [Device; MAX_DEVICES],
@@ -90,6 +112,9 @@ impl Bluetooth {
     pub fn new() -> Bluetooth {
         Bluetooth {
             ready: false,
+            playback_commands: false,
+            after_version: false,
+            remote: Remote::Unknown,
             wants_scan: false,
             scanning: false,
             devices: [NO_DEVICE; MAX_DEVICES],
@@ -147,8 +172,22 @@ impl Bluetooth {
     pub fn connect(&mut self, device: Device) {
         self.connection = Connection::Pending;
         self.paired = Some(device);
-        send(CONNECT_HEAD);
-        send(&device.address);
+        send_to(CONNECT_HEAD, &device.address);
+    }
+
+    /// Dit au module que la lecture part ou s'arrête, s'il ne le sait pas déjà.
+    pub fn playing(&mut self, playing: bool) {
+        let wanted = if playing { Remote::Playing } else { Remote::Paused };
+        if !self.playback_commands || self.remote == wanted {
+            return;
+        }
+        self.remote = wanted;
+        send(if playing { PLAY } else { PAUSE });
+    }
+
+    /// Nouvelle connexion : le module ne sait plus rien de la lecture.
+    pub fn forget_playback(&mut self) {
+        self.remote = Remote::Unknown;
     }
 
     pub fn disconnect(&mut self) {
@@ -170,7 +209,8 @@ impl Bluetooth {
     fn frame_length(&self) -> Option<usize> {
         let frame = &self.buffer[..self.length];
         match *frame.get(1)? {
-            b'V' | b'Q' if frame.get(2).copied()? != b'O' => Some(3),
+            b'V' => Some(3),
+            b'Q' if frame.get(2).copied()? != b'O' => Some(3),
             b'Q' => Some(5 + digits(frame.get(3..5)?)?),
             b'S' if frame.get(2).copied()? == b'E' => Some(4),
             b'S' => Some(4 + digits(frame.get(2..4)?)?),
@@ -179,10 +219,17 @@ impl Bluetooth {
     }
 
     fn handle(&mut self, length: usize) {
+        self.after_version = false;
         let frame = self.buffer;
         let frame = &frame[..length];
         match (frame[1], frame[2]) {
-            (b'V', _) => self.ready = true,
+            // `CV1` ; le vrai module y ajoute « 5 » (`CV15`), lu juste après (`poll`).
+            (b'V', _) => {
+                self.ready = true;
+                self.playback_commands = false;
+                self.after_version = true;
+                return;
+            }
             (b'S', b'E') => self.scanning = false,
             (b'S', _) => {
                 if let (Some(device), true) = (frame.get(4..).and_then(parse_device), self.count < MAX_DEVICES) {
@@ -200,8 +247,14 @@ impl Bluetooth {
             (b'T', _) => self.connected = None,
             (b'A', _) => self.headset = Some(Headset::Previous),
             (b'B', _) => self.headset = Some(Headset::Next),
-            (b'C', _) => self.headset = Some(Headset::Play),
-            (b'P', _) => self.headset = Some(Headset::Pause),
+            (b'C', _) => {
+                self.remote = Remote::Playing;
+                self.headset = Some(Headset::Play);
+            }
+            (b'P', _) => {
+                self.remote = Remote::Paused;
+                self.headset = Some(Headset::Pause);
+            }
             _ => {}
         }
     }
@@ -211,6 +264,7 @@ impl Bluetooth {
         if !is_on() {
             return;
         }
+        bluetooth::flush();
         // Version `etapes` : tout ce qui arrive part sur le port série (`BT<`), trame ou pas.
         let mut seen = [0u8; SEEN_BYTES];
         let mut seen_len = 0;
@@ -222,6 +276,9 @@ impl Bluetooth {
             seen[seen_len] = byte;
             seen_len += 1;
             if self.length == 0 && byte != b'C' {
+                if core::mem::take(&mut self.after_version) && byte == b'5' {
+                    self.playback_commands = true;
+                }
                 continue;
             }
             self.buffer[self.length] = byte;
@@ -237,8 +294,7 @@ impl Bluetooth {
         if let (true, true, Some(device)) = (self.ready, self.wants_reconnect, self.paired) {
             self.wants_reconnect = false;
             self.connection = Connection::Pending;
-            send(RECONNECT_HEAD);
-            send(&device.address);
+            send_to(RECONNECT_HEAD, &device.address);
         }
         if self.ready && self.wants_scan {
             self.wants_scan = false;
@@ -254,6 +310,15 @@ impl Bluetooth {
 
 /// Octets reçus regroupés par ligne de trace.
 const SEEN_BYTES: usize = 48;
+
+/// Envoie une trame faite d'un en-tête et d'une adresse, d'un seul tenant : la file d'envoi
+/// espace les trames, et une adresse partie à part arrivait seule au module.
+fn send_to(head: &[u8], address: &[u8; ADDRESS_BYTES]) {
+    let mut frame = [0u8; 4 + ADDRESS_BYTES];
+    frame[..head.len()].copy_from_slice(head);
+    frame[head.len()..head.len() + ADDRESS_BYTES].copy_from_slice(address);
+    send(&frame[..head.len() + ADDRESS_BYTES]);
+}
 
 /// Envoie une trame au module ; en version `etapes`, elle part aussi sur le port série (`BT>`).
 fn send(frame: &[u8]) {

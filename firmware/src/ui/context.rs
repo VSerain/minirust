@@ -81,6 +81,8 @@ pub struct Context {
     renderable: bool,
     /// Avance rapide à l'aveugle, écran éteint (voir `pocket`).
     pocket_seek: Option<i32>,
+    /// Version `etapes` : l'écran ne se met pas en veille (commande `ecran garde`).
+    keep_screen: bool,
     /// Version `etapes` : capture d'écran demandée par la console, à faire par l'écran.
     capture_request: bool,
 }
@@ -130,6 +132,7 @@ impl Context {
             pending_gesture: None,
             renderable: false,
             pocket_seek: None,
+            keep_screen: false,
             capture_request: false,
             screen_on: true,
             last_input: now,
@@ -248,7 +251,7 @@ impl Context {
     fn check_timers(&mut self) {
         let now = clock::now_ms();
         let screen_delay = SCREEN_DELAYS_MS[self.settings.get(Choice::ScreenOff).min(SCREEN_DELAYS_MS.len() - 1)];
-        if self.screen_on && screen_delay != u32::MAX && now.wrapping_sub(self.last_input) >= screen_delay {
+        if self.screen_on && !self.keep_screen && screen_delay != u32::MAX && now.wrapping_sub(self.last_input) >= screen_delay {
             // La musique continue.
             self.set_screen(false);
         }
@@ -278,6 +281,16 @@ impl Context {
 
     /// Oublie la touche encore enfoncée : son relâchement ne doit pas compter pour
     /// l'écran qui s'ouvre.
+    /// Version `etapes` : garde l'écran allumé (vrai), et le rallume au besoin.
+    #[cfg(feature = "etapes")]
+    pub fn keep_screen_on(&mut self, keep: bool) {
+        self.keep_screen = keep;
+        if keep && !self.screen_on {
+            self.set_screen(true);
+        }
+        self.last_input = clock::now_ms();
+    }
+
     /// L'écran qui s'ouvre passe (vrai) ou non par le moteur de rendu. Rend l'ancienne valeur,
     /// à remettre en refermant l'écran.
     pub fn set_renderable(&mut self, renderable: bool) -> bool {
@@ -384,6 +397,10 @@ impl Context {
         if connected != self.routed_to_headset {
             self.routed_to_headset = connected;
             output::route_to_bluetooth(connected, paused, &self.settings);
+            self.bluetooth.forget_playback();
+            if connected && !paused {
+                self.bluetooth.playing(true);
+            }
             self.headset_paused = paused;
             if let Some(device) = self.bluetooth.connected() {
                 self.settings.paired = Some(Paired { address: device.address, name: device.name });
@@ -392,6 +409,7 @@ impl Context {
         }
         if connected && paused != self.headset_paused {
             output::bluetooth_pause(paused, &self.settings);
+            self.bluetooth.playing(!paused);
         }
         self.headset_paused = paused;
         match self.bluetooth.take_headset() {

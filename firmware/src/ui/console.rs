@@ -195,7 +195,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME]");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal]");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -212,6 +212,15 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
         },
         b"etat" => state(ctx, &mut reply),
+        // Garde l'écran allumé pendant un diagnostic (`ecran garde`), ou rend sa mise en veille.
+        b"ecran" => {
+            match first {
+                Some(b"garde") => ctx.keep_screen_on(true),
+                Some(b"normal") => ctx.keep_screen_on(false),
+                _ => {}
+            }
+            reply.push(b"ecran ").decimal(ctx.screen_on() as u32);
+        }
         // Bluetooth sans passer par les menus : les échanges avec le module partent sur le
         // port (`BT>` et `BT<`).
         b"bt" => {

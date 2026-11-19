@@ -49,8 +49,9 @@ use crate::resources::texts::Label;
 
 /// Au-delà, les morceaux suivants ne sont pas dans la file.
 const MAX_QUEUE: usize = 4096;
-/// Après ce temps de lecture, « précédent » revient au début du morceau.
-const RESTART_AFTER_MS: u32 = 5000;
+/// Après ce temps de lecture, « précédent » revient au début du morceau ; avant, il passe au
+/// morceau d'avant. 3 s comme l'origine (overlay 33, `0x0308A936`).
+const RESTART_AFTER_MS: u32 = 3000;
 const MILLISECONDS: u32 = 1000;
 /// Au-delà, l'égaliseur ne s'applique pas, sur le firmware d'origine non plus.
 const EQUALIZER_MAX_BITS: u32 = 16;

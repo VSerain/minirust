@@ -21,8 +21,13 @@ static TO_BLUETOOTH: AtomicBool = AtomicBool::new(false);
 /// Dernier niveau annoncé au casque, à répéter quand le son se met à circuler.
 static LEVEL: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-/// Annonce au casque le niveau du flux (`CY0`), et le retient.
+/// Niveau du flux annoncé au casque quand le son part : l'origine envoie toujours 30, jamais
+/// le volume (overlay 84, `0x0307C8A6`). Le volume du casque se règle de son côté.
+const FLOWING_LEVEL: u8 = 30;
+
+/// Annonce au casque le niveau du flux (`CY0`) : 0 à l'arrêt, `FLOWING_LEVEL` sinon.
 fn send_level(level: u8) {
+    let level = if level == 0 { 0 } else { FLOWING_LEVEL };
     LEVEL.store(level, Ordering::Relaxed);
     bluetooth::send(&[b'C', b'Y', b'0', level, 0]);
 }

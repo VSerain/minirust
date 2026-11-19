@@ -852,6 +852,14 @@ Trames du **vrai module**, relevées sur un 512 Mo (traces `BT>` / `BT<` de la v
 | `CBOK` | le casque demande le morceau suivant ; `CB00` envoyé au module produit aussi `CBOK` |
 | `CPER` | réponse à `CP00` envoyé par nous quand le module ne diffuse pas |
 
+**Code de l'origine** (overlays 27, 33, 84 ; analyse du 19/11/2026) : trames d'**une seule** à la fois depuis une
+file (le vrai module ne traite pas deux trames collées : nous les espaçons de 120 ms). Lecture et pause vers le
+module : `C 0x86 '0' '0' 0` et `C 0x87 '0' '0' 0`, envoyées seulement si le module s'est annoncé par `CV15`
+(d'où leur absence face au module simulé, qui dit `CV1`), et seulement à la reprise et à la pause par la touche
+du lecteur. `CY0` porte toujours 30 (0x1E) en lecture, 0 à l'arrêt, jamais le volume. `CA..` reçu = précédent
+(retour au début après 3 s de lecture, sinon morceau d'avant). `CC` reçu en lecture : l'origine répond `CH00`
+puis `CY0 1E`. Le vrai module accuse `C86` par `CKKK`.
+
 **Ouvert (19/11/2026)** : lancé depuis le lecteur, un morceau ne s'entend pas dans le casque tant que
 la touche lecture du casque n'a pas été pressée (`CCOK`) ; ensuite pause et lecture marchent dans les deux
 sens. L'origine, face au module simulé, n'envoie que `CY0<niveau>` (deux fois au lancement, 0 en pause) :

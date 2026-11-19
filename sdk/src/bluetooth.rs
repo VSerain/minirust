@@ -74,11 +74,68 @@ pub fn power(on: bool) {
         reg::write(LINE_CONTROL, EIGHT_BITS);
         reg::write(SOFTWARE_RESET, CLEAR_FIFOS);
     }
+    clear();
     POWER.output(on);
 }
 
-/// Envoie une trame.
+/// Trames en attente au plus, et octets par trame.
+const QUEUE_FRAMES: usize = 8;
+const FRAME_BYTES: usize = 16;
+/// Écart entre deux trames : le vrai module met ~110 ms à accuser réception (`CKKK`). Deux
+/// trames envoyées d'affilée, il ne traitait que la première ; l'origine n'en envoie qu'une
+/// à la fois, depuis une file.
+const GAP_MS: u32 = 120;
+
+struct Queue {
+    frames: [([u8; FRAME_BYTES], usize); QUEUE_FRAMES],
+    first: usize,
+    len: usize,
+    last_sent: u32,
+}
+
+static mut QUEUE: Queue = Queue { frames: [([0; FRAME_BYTES], 0); QUEUE_FRAMES], first: 0, len: 0, last_sent: 0 };
+
+fn queue() -> &'static mut Queue {
+    unsafe { &mut *core::ptr::addr_of_mut!(QUEUE) }
+}
+
+/// Met une trame dans la file d'envoi ; `flush` l'enverra à son tour. File pleine, elle est
+/// perdue.
 pub fn send(bytes: &[u8]) {
+    let q = queue();
+    if q.len == QUEUE_FRAMES {
+        return;
+    }
+    let slot = &mut q.frames[(q.first + q.len) % QUEUE_FRAMES];
+    let n = bytes.len().min(FRAME_BYTES);
+    slot.0[..n].copy_from_slice(&bytes[..n]);
+    slot.1 = n;
+    q.len += 1;
+    flush();
+}
+
+/// Envoie la trame suivante de la file si l'écart avec la précédente est passé. À appeler
+/// souvent (le moteur le fait à chaque passage).
+pub fn flush() {
+    let q = queue();
+    let now = crate::clock::now_ms();
+    if q.len == 0 || now.wrapping_sub(q.last_sent) < GAP_MS {
+        return;
+    }
+    let (frame, n) = q.frames[q.first];
+    q.first = (q.first + 1) % QUEUE_FRAMES;
+    q.len -= 1;
+    q.last_sent = now;
+    write_now(&frame[..n]);
+}
+
+/// Oublie ce qui attend : le module vient d'être allumé ou éteint.
+pub fn clear() {
+    let q = queue();
+    q.len = 0;
+}
+
+fn write_now(bytes: &[u8]) {
     for byte in bytes {
         // Un module muet ou absent perd la trame au lieu de figer le lecteur.
         if !(0..SEND_POLL_LIMIT).any(|_| reg::read(LINE_STATUS) & TX_EMPTY != 0) {

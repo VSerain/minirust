@@ -102,10 +102,8 @@ Reste à mesurer : un égaliseur actif (5 filtres par voie, en logiciel sur le c
 
 ## Écarts connus, laissés en attente de l'usage
 
-- « Précédent » revient au début du morceau après 5 s de lecture (`RESTART_AFTER_MS`), sinon
-  passe au morceau d'avant, en bouclant sur le dernier. L'origine semble basculer plus tôt (vers
-  3 s) : sur le premier morceau joué depuis environ 3 s, elle est restée sur lui là où nous
-  sommes allés au dernier. Seuil non mesuré ; à aligner si l'usage le demande.
+- « Précédent » revient au début du morceau après 3 s de lecture, comme l'origine (seuil relevé
+  dans son code, overlay 33), sinon passe au morceau d'avant.
 
 Tests de lecture écran éteint et des boutons avec un casque Bluetooth : `tools/screen_off_test.py`
 et `tools/bt_buttons_test.py` (morceaux de notes pures, vérifiés au son produit).
