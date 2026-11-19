@@ -23,7 +23,7 @@ use ui::screens::boot::BootLog;
 use ui::screens::home::{self, Tab};
 use ui::screens::{drive_select, library, menu, music_settings, now_playing, system_settings};
 
-const STACK_TOP: u32 = 0x0307_F000;
+const STACK_TOP: u32 = 0x0308_3000;
 const DIAGNOSTIC_LEVEL: usize = 2;
 
 #[repr(C)]

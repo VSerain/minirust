@@ -80,6 +80,13 @@ struct Module {
 Le module 0 est le noyau résident, les 90 autres sont des overlays chargés à
 la demande. Chaque `load` suit le précédent : `data_load = code_load + code_len`.
 
+**La boot ROM lit les modules dans la flash**, elle ne range pas l'image en SRAM d'abord : les
+données du module 0 de MINIV400 se chargent jusqu'à `0x030A5F6C` et son module 1 à
+`0x030A6B30`, au-delà de la fin de la SRAM (`0x030A0000`). Notre code peut donc atteindre
+`0x295CC` octets (il doit finir avant l'endroit où il est rangé, `0x030795CC`) : vérifié sur un
+vrai 512 Mo le 19/11/2026 avec 0x28F00 octets de code (`PACK_PAD_CODE`), quand l'origine en a
+0x27F78. Notre zone de code fait 164 Ko (`firmware/link.x`), pile et pochette au-dessus.
+
 ## 3. Démarrage  [V]
 
 Il n'y a **pas de ROM API à reconstruire**. Des notes tierces décrivent une

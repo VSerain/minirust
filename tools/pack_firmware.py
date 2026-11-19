@@ -199,17 +199,20 @@ bss = next(int(l.split()[1]) for l in sizes.splitlines() if l.startswith('.bss')
 code, data = section('.text'), section('.data')
 # Data stored word-aligned, as in stock images: a boot ROM copying by words may require it.
 code += bytes(-len(code) % 16)
+# Essai de la limite sur un vrai lecteur : PACK_PAD_CODE=N complète le code par des zéros
+# jusqu'à N octets (jamais exécutés), pour vérifier que la boot ROM démarre un code de cette
+# taille avant que le firmware l'atteigne vraiment.
+code += bytes(max(0, int(os.environ.get('PACK_PAD_CODE', '0')) - len(code)))
 # File offset of the first byte of code: exactly where stock images keep module 0
 # (0x030795CC). The real boot ROM did not start our code stored at 0x1200, and started it
 # in a stock image at this place.
 first = 0x297CC
 assert first >= 0x200 + len(code), 'code trop gros pour sa place'
-# Si la boot ROM range toute l'image en SRAM avant de copier les modules, le code (stocké
-# à 0x030795CC) doit tenir avant la fin de la SRAM (0x030A0000) : on ne le sait pas, on reste
-# en deçà.
-SRAM_END = 0x030A0000
+# La boot ROM ne range pas l'image en SRAM avant de copier les modules : elle les lit dans
+# la flash. Preuve : les données du module 0 de MINIV400 se chargent jusqu'à 0x030A5F6C et
+# son module 1 à 0x030A6B30, au-delà de la fin de la SRAM (0x030A0000). Seule compte la
+# limite ci-dessus, qui garde le code avant l'endroit où il est rangé.
 data += bytes(-len(data) % 16)
-assert LOAD_BASE + first - 0x200 + len(code) + len(data) <= SRAM_END, 'image trop grosse pour la SRAM'
 bss += -bss % 16
 code_load = LOAD_BASE + first - 0x200
 data_load = code_load + len(code)
