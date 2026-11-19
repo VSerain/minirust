@@ -77,6 +77,10 @@ pub struct Context {
     exec: Exec,
     /// Geste lu par la tâche des touches, pas encore rendu par `gesture`.
     pending_gesture: Option<Gesture>,
+    /// L'écran en cours passe par le moteur de rendu : il sait se redessiner, donc se capturer.
+    renderable: bool,
+    /// Version `etapes` : capture d'écran demandée par la console, à faire par l'écran.
+    capture_request: bool,
 }
 
 /// Ce que fait `tick` : ce qui doit tourner même pendant un long travail (chargement d'un
@@ -122,6 +126,8 @@ impl Context {
             gestures,
             exec: Exec::new(),
             pending_gesture: None,
+            renderable: false,
+            capture_request: false,
             screen_on: true,
             last_input: now,
             last_use: now,
@@ -263,6 +269,24 @@ impl Context {
 
     /// Oublie la touche encore enfoncée : son relâchement ne doit pas compter pour
     /// l'écran qui s'ouvre.
+    /// L'écran qui s'ouvre passe (vrai) ou non par le moteur de rendu.
+    pub fn set_renderable(&mut self, renderable: bool) {
+        self.renderable = renderable;
+        self.capture_request = false;
+    }
+
+    /// Version `etapes` : demande à l'écran en cours de se capturer. Faux s'il ne le sait pas.
+    #[cfg(feature = "etapes")]
+    pub fn request_capture(&mut self) -> bool {
+        self.capture_request = self.renderable;
+        self.renderable
+    }
+
+    #[cfg(feature = "etapes")]
+    pub fn take_capture_request(&mut self) -> bool {
+        core::mem::take(&mut self.capture_request)
+    }
+
     pub fn absorb_keys(&mut self) {
         self.gestures.absorb();
         self.pending_gesture = None;

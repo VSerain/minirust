@@ -11,5 +11,6 @@ pub mod components;
 pub mod console;
 pub mod context;
 pub mod gestures;
+pub mod render;
 pub mod screens;
 pub mod theme;

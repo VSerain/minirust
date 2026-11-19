@@ -148,11 +148,27 @@ impl Pack {
         true
     }
 
+    /// Largeur et hauteur d'une image, si elle est disponible.
+    pub fn size(&mut self, image: Image) -> Option<(u16, u16)> {
+        self.picture(image).map(|picture| (picture.width as u16, picture.height as u16))
+    }
+
     /// Dessine une image à sa place. Renvoie `false` si elle n'est pas disponible.
     pub fn draw(&mut self, image: Image, x: u16, y: u16) -> bool {
         let Some(picture) = self.picture(image) else { return false };
-        display::window(x, y, picture.width as u16, picture.height as u16);
-        self.send(picture.offset, picture.size)
+        // Sous découpe (redessin d'une zone), seules les lignes qui la touchent sont lues :
+        // un fond plein écran ne relit pas ses 108 Ko pour quelques chiffres.
+        let row_bytes = picture.width * BYTES_PER_PIXEL;
+        let (first, last) = display::visible_rows(y, picture.height as u16);
+        if picture.size != row_bytes * picture.height || (first, last) == (0, picture.height as u16) {
+            display::window(x, y, picture.width as u16, picture.height as u16);
+            return self.send(picture.offset, picture.size);
+        }
+        if first == last {
+            return true;
+        }
+        display::window(x, y + first, picture.width as u16, last - first);
+        self.send(picture.offset + first as u32 * row_bytes, (last - first) as u32 * row_bytes)
     }
 
     /// Octet `position` du pack.

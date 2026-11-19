@@ -14,7 +14,8 @@ const UI_STRIDE: u32 = 33;
 const SMALL_STRIDE: u32 = 32;
 const UI_WIDTH_AT: usize = 32;
 const SMALL_WIDTH_AT: usize = 24;
-const ROWS: usize = 16;
+/// Hauteur d'une ligne de la police de l'interface, en pixels.
+pub const ROWS: usize = 16;
 const SMALL_ROWS: usize = 12;
 const WIDTH_MASK: u8 = 0x1F;
 const CACHE_SLOTS: usize = 256;

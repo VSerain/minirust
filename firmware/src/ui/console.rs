@@ -116,11 +116,6 @@ const STUCK_EVERY_MS: u32 = 250;
 /// servant l'USB d'ici. Sur le vrai lecteur, un lecteur figé laissait sinon le PC sans rien.
 pub fn watch_stuck_loop(pc: u32, lr: u32) {
     use core::sync::atomic::Ordering::Relaxed;
-    let taken = PROFILE_LEN.load(Relaxed);
-    if taken < PROFILE_SAMPLES {
-        unsafe { core::ptr::addr_of_mut!(PROFILE[taken]).write_volatile(pc) };
-        PROFILE_LEN.store(taken + 1, Relaxed);
-    }
     let now = clock::now_ms();
     let away = now.wrapping_sub(LOOP_MS.load(Relaxed));
     if LOOP_MS.load(Relaxed) == 0 || away < STUCK_MS || (now.wrapping_sub(STUCK_REPORT_MS.load(Relaxed)) as i32) < 0 {
@@ -200,7 +195,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | profil [N]");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -217,7 +212,11 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
         },
         b"etat" => state(ctx, &mut reply),
-        b"profil" => profile(first.and_then(number), &mut reply),
+        // La réponse vient de l'écran lui-même (`ui::render::capture`), au tour suivant.
+        b"capture" if ctx.request_capture() => return,
+        b"capture" => {
+            reply.push(b"capture : cet ecran n'est pas encore sur le moteur de rendu");
+        }
         b"vitesse" => {
             let slow = first == Some(b"96");
             crate::engine::playback::player::force_slow_playback(slow, ctx.player.is_active());
@@ -303,36 +302,6 @@ fn load(ctx: &mut Context, code: u32, data: u32, crc: u32) {
         usb::poll();
     }
     unsafe { reload::jump(STAGING, code, data) }
-}
-
-/// Adresses relevées par `profil`, une toutes les 10 ms.
-const PROFILE_SAMPLES: usize = 1024;
-static mut PROFILE: [u32; PROFILE_SAMPLES] = [0; PROFILE_SAMPLES];
-static PROFILE_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(PROFILE_SAMPLES);
-const PROFILE_PER_LINE: usize = 8;
-const PROFILE_PER_READ: usize = 128;
-
-/// `profil` : relève l'adresse du code interrompu à chaque tick (10 ms), 1024 fois (~10 s).
-/// `profil N` : rend 128 adresses à partir de la N-ième, à traduire en fonctions sur le PC.
-fn profile(from: Option<u32>, reply: &mut Reply) {
-    use core::sync::atomic::Ordering::Relaxed;
-    let Some(from) = from else {
-        PROFILE_LEN.store(0, Relaxed);
-        reply.push(b"profil lance");
-        return;
-    };
-    let len = PROFILE_LEN.load(Relaxed);
-    let samples = unsafe { &*core::ptr::addr_of!(PROFILE) };
-    let end = (from as usize + PROFILE_PER_READ).min(len);
-    reply.push(b"profil ").decimal(len as u32);
-    for (i, pc) in samples[(from as usize).min(end)..end].iter().enumerate() {
-        if i % PROFILE_PER_LINE == 0 {
-            reply.send();
-            *reply = Reply::new();
-            reply.push(b"pcs");
-        }
-        reply.push(b" ").hex(*pc);
-    }
 }
 
 fn state(ctx: &mut Context, reply: &mut Reply) {
