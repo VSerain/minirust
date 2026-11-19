@@ -2,11 +2,14 @@
 //! changent sa valeur, et Lecture valide.
 use crate::engine::time::{days_in_month, DateTime};
 use crate::resources::glyphs::Font;
-use crate::resources::Image;
-use crate::ui::components::{background, text};
+use crate::resources::{Image, Pack};
+use crate::ui::components::background::Backdrop;
+use crate::ui::components::text;
 use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
-use echo_sdk::display::{self, rgb};
+use crate::ui::navigator::{self, Event, Nav, Screen};
+use crate::ui::render::{Component, Dirty, Layers};
+use echo_sdk::display::{self, rgb, Rect};
 use echo_sdk::keys::Key;
 
 const FIELDS: usize = 6;
@@ -47,71 +50,107 @@ fn change(date: &mut DateTime, field: usize, step: i32) {
     date.day = date.day.min(days_in_month(date.year, date.month));
 }
 
-fn draw_field(ctx: &mut Context, date: &DateTime, field: usize, selected: bool) {
-    let (x, y) = (BOX_X[field % 3], BOX_Y[field / 3]);
-    ctx.pack.draw_part(Image::TimeBackground, x, y - ARROW_HEIGHT, BOX_SIZE, BOX_SIZE + ARROW_HEIGHT);
-    if selected {
-        display::fill(x, y, BOX_SIZE, BOX_SIZE, SELECTED);
-        ctx.pack.draw(Image::TimeArrow, x + ARROW_OFFSET_X, y - ARROW_HEIGHT);
-    }
-    let value = value_of(date, field);
-    let mut digits = [0u16; 10];
-    let mut padded = [b'0' as u16; 2];
-    let number = text::number(value, &mut digits);
-    let label: &[u16] = if number.len() == 1 {
-        padded[1] = number[0];
-        &padded
-    } else {
-        number
-    };
-    let width = text::width_in(Font::Ui, label);
-    text::draw_in(Font::Ui, x + (BOX_SIZE - width) / 2, y + VALUE_TOP, label, VALUE_COLOR, x + BOX_SIZE);
+/// Une case : sa valeur, et en rouge avec sa flèche quand on la règle.
+struct Field {
+    index: usize,
+    value: u32,
+    selected: bool,
 }
 
-fn draw(ctx: &mut Context, date: &DateTime, selected: Option<usize>) {
-    background::draw(&mut ctx.pack, Image::TimeBackground);
-    for field in 0..FIELDS {
-        draw_field(ctx, date, field, selected == Some(field));
+impl Component for Field {
+    fn area(&self) -> Rect {
+        let (x, y) = (BOX_X[self.index % 3], BOX_Y[self.index / 3]);
+        Rect::new(x, y - ARROW_HEIGHT, BOX_SIZE, BOX_SIZE + ARROW_HEIGHT)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        let (x, y) = (BOX_X[self.index % 3], BOX_Y[self.index / 3]);
+        if self.selected {
+            display::fill(x, y, BOX_SIZE, BOX_SIZE, SELECTED);
+            pack.draw(Image::TimeArrow, x + ARROW_OFFSET_X, y - ARROW_HEIGHT);
+        }
+        let mut digits = [0u16; 10];
+        let mut padded = [b'0' as u16; 2];
+        let number = text::number(self.value, &mut digits);
+        let label: &[u16] = if number.len() == 1 {
+            padded[1] = number[0];
+            &padded
+        } else {
+            number
+        };
+        let width = text::width_in(Font::Ui, label);
+        text::draw_in(Font::Ui, x + (BOX_SIZE - width) / 2, y + VALUE_TOP, label, VALUE_COLOR, x + BOX_SIZE);
+    }
+}
+
+struct TimeScreen {
+    backdrop: Backdrop,
+    date: DateTime,
+    fields: [Field; FIELDS],
+    selected: Option<usize>,
+}
+
+impl Layers for TimeScreen {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        visit(&self.backdrop);
+        for field in &self.fields {
+            visit(field);
+        }
+    }
+}
+
+impl Screen for TimeScreen {
+    fn event(&mut self, ctx: &mut Context, event: Event, dirty: &mut Dirty) -> Nav {
+        let Event::Gesture(gesture) = event else { return Nav::Stay };
+        let before = self.selected;
+        let step = match gesture {
+            Gesture::Click(Key::Menu) => {
+                self.selected = Some(before.map_or(0, |field| (field + 1) % FIELDS));
+                0
+            }
+            Gesture::Long(Key::Menu) => {
+                self.selected = Some(before.map_or(FIELDS - 1, |field| (field + FIELDS - 1) % FIELDS));
+                0
+            }
+            Gesture::Down(Key::Plus) | Gesture::Repeat(Key::Plus) => 1,
+            Gesture::Down(Key::Minus) | Gesture::Repeat(Key::Minus) => -1,
+            Gesture::Click(Key::Play) => {
+                ctx.wall_clock.set(self.date.to_seconds());
+                ctx.settings.clock_seconds = self.date.to_seconds();
+                ctx.settings.save();
+                return Nav::Close;
+            }
+            Gesture::Click(Key::Back) => return Nav::Close,
+            _ => return Nav::Stay,
+        };
+        if let Some(previous) = before.filter(|_| before != self.selected) {
+            self.fields[previous].selected = false;
+            dirty.add(self.fields[previous].area());
+        }
+        // Comme avant, seule la case réglée est redessinée : un jour ramené dans le mois
+        // (31 en avril) ne se voit qu'en passant sur sa case.
+        if let Some(field) = self.selected {
+            if step != 0 {
+                change(&mut self.date, field, step);
+            }
+            self.fields[field].value = value_of(&self.date, field);
+            self.fields[field].selected = true;
+            dirty.add(self.fields[field].area());
+        }
+        Nav::Stay
     }
 }
 
 /// Ouvre l'écran. Lecture enregistre la nouvelle heure, Retour l'abandonne.
 pub fn run(ctx: &mut Context) {
     ctx.absorb_keys();
-    let mut date = DateTime { second: 0, ..ctx.wall_clock.now() };
-    let mut selected = None;
-    draw(ctx, &date, selected);
-    loop {
-        let before = selected;
-        let step = match ctx.gesture() {
-            Some(Gesture::Click(Key::Menu)) => {
-                selected = Some(selected.map_or(0, |field| (field + 1) % FIELDS));
-                0
-            }
-            Some(Gesture::Long(Key::Menu)) => {
-                selected = Some(selected.map_or(FIELDS - 1, |field| (field + FIELDS - 1) % FIELDS));
-                0
-            }
-            Some(Gesture::Down(Key::Plus) | Gesture::Repeat(Key::Plus)) => 1,
-            Some(Gesture::Down(Key::Minus) | Gesture::Repeat(Key::Minus)) => -1,
-            Some(Gesture::Click(Key::Play)) => {
-                ctx.wall_clock.set(date.to_seconds());
-                ctx.settings.clock_seconds = date.to_seconds();
-                ctx.settings.save();
-                break;
-            }
-            Some(Gesture::Click(Key::Back)) => break,
-            _ => continue,
-        };
-        if let Some(previous) = before.filter(|_| before != selected) {
-            draw_field(ctx, &date, previous, false);
-        }
-        if let Some(field) = selected {
-            if step != 0 {
-                change(&mut date, field, step);
-            }
-            draw_field(ctx, &date, field, true);
-        }
-    }
+    let date = DateTime { second: 0, ..ctx.wall_clock.now() };
+    let mut screen = TimeScreen {
+        backdrop: Backdrop(Image::TimeBackground),
+        date,
+        fields: core::array::from_fn(|index| Field { index, value: value_of(&date, index), selected: false }),
+        selected: None,
+    };
+    navigator::run(ctx, &mut screen);
     ctx.absorb_keys();
 }

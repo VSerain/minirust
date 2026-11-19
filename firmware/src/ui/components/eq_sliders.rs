@@ -12,14 +12,34 @@ const COLUMN_Y: u16 = 26;
 const KNOB_ZERO_Y: i16 = 92;
 const PIXELS_PER_DB: i16 = 5;
 
-/// Dessine tout l'écran sauf la barre du haut. `selected` : bande en cours de réglage.
-pub fn draw(pack: &mut Pack, bands: &[i8], selected: usize) {
-    pack.draw(Image::EqBackground, 0, 0);
-    for (band, &db) in bands.iter().enumerate() {
-        let x = FIRST_X + band as u16 * STEP_X;
-        let chosen = band == selected;
-        pack.draw(Image::EqColumn(chosen), x, COLUMN_Y);
-        let y = KNOB_ZERO_Y - db as i16 * PIXELS_PER_DB;
-        pack.draw(Image::EqKnob(chosen), x, y as u16);
+/// Une bande : sa colonne et son curseur, pour le moteur de rendu.
+pub struct Band {
+    pub index: usize,
+    pub db: i8,
+    pub chosen: bool,
+    /// Tailles de la colonne et du curseur.
+    pub column: (u16, u16),
+    pub knob: (u16, u16),
+}
+
+impl Band {
+    fn knob_y(db: i8) -> u16 {
+        (KNOB_ZERO_Y - db as i16 * PIXELS_PER_DB) as u16
+    }
+}
+
+impl crate::ui::render::Component for Band {
+    /// La colonne, et toute la course du curseur.
+    fn area(&self) -> echo_sdk::display::Rect {
+        let x = FIRST_X + self.index as u16 * STEP_X;
+        let top = COLUMN_Y.min(Self::knob_y(crate::engine::effects::custom_eq_tables::MAX_DB));
+        let bottom = (COLUMN_Y + self.column.1).max(Self::knob_y(-crate::engine::effects::custom_eq_tables::MAX_DB) + self.knob.1);
+        echo_sdk::display::Rect::new(x, top, self.column.0.max(self.knob.0), bottom - top)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        let x = FIRST_X + self.index as u16 * STEP_X;
+        pack.draw(Image::EqColumn(self.chosen), x, COLUMN_Y);
+        pack.draw(Image::EqKnob(self.chosen), x, Self::knob_y(self.db));
     }
 }
