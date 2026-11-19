@@ -4,7 +4,7 @@ use crate::resources::{Image, Pack};
 use crate::engine::{battery, bluetooth};
 use echo_sdk::{mmc, usb};
 use crate::ui::theme;
-use echo_sdk::display::{self, WIDTH};
+use echo_sdk::display::{self, Rect, WIDTH};
 
 const VOLUME_X: u16 = 23;
 const DIGIT_WIDTH: u16 = 8;
@@ -21,6 +21,15 @@ const BLUETOOTH_Y: u16 = 4;
 const CARD_Y: u16 = 5;
 const TITLE_WIDTH: u16 = 200;
 const TITLE_Y: u16 = 2;
+
+/// Où s'écrit le volume : trois chiffres au pas de `DIGIT_WIDTH`, le dernier dans toute sa
+/// largeur (un pixel de plus que le pas).
+pub fn volume_area(pack: &mut Pack) -> Rect {
+    let (width, height) = pack.size(Image::Digit(0)).unwrap_or((DIGIT_WIDTH, DIGIT_HEIGHT));
+    Rect::new(VOLUME_X, DIGIT_Y, 2 * DIGIT_WIDTH + width.max(DIGIT_WIDTH), height.max(DIGIT_HEIGHT))
+}
+/// La bande de la barre d'état, en haut de l'écran.
+pub const BAR: Rect = Rect::new(0, 0, WIDTH, 20);
 
 /// Redessine seulement le volume, pour ne pas toucher au reste de la barre.
 pub fn draw_volume(pack: &mut Pack, volume: u8) {

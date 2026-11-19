@@ -68,20 +68,25 @@ impl Dirty {
     }
 }
 
+/// Ce qu'on rend : des composants, visités du fond vers le dessus.
+pub trait Layers {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component));
+}
+
 /// Dessine, dans `area`, les composants qui la touchent, du fond vers le dessus.
-fn draw_area(layers: &[&dyn Component], area: Rect, pack: &mut Pack) {
-    for layer in layers {
+fn draw_area(screen: &dyn Layers, area: Rect, pack: &mut Pack) {
+    screen.layers(&mut |layer| {
         if layer.area().touches(area) {
             layer.draw(pack);
         }
-    }
+    });
 }
 
 /// Redessine les zones sales, puis les oublie.
-pub fn render(layers: &[&dyn Component], dirty: &mut Dirty, pack: &mut Pack) {
+pub fn render(screen: &dyn Layers, dirty: &mut Dirty, pack: &mut Pack) {
     for rect in &dirty.rects[..dirty.len] {
         display::set_clip(Some(*rect));
-        draw_area(layers, *rect, pack);
+        draw_area(screen, *rect, pack);
     }
     display::set_clip(None);
     dirty.len = 0;
@@ -92,7 +97,7 @@ pub use capture::capture;
 
 #[cfg(feature = "etapes")]
 mod capture {
-    use super::{draw_area, Component};
+    use super::{draw_area, Layers};
     use crate::resources::Pack;
     use echo_sdk::display::{self, Rect, HEIGHT, WIDTH};
     use echo_sdk::{clock, usb};
@@ -107,7 +112,7 @@ mod capture {
 
     /// Envoie l'écran sur le port série : une ligne `= capture LARGEUR HAUTEUR`, puis les
     /// pixels RGB565 en petit-boutiste, ligne par ligne (`tools/capture.py` en fait une image).
-    pub fn capture(layers: &[&dyn Component], pack: &mut Pack) {
+    pub fn capture(screen: &dyn Layers, pack: &mut Pack) {
         usb::write(b"= capture 320 170\r\n");
         let band = unsafe { &mut *core::ptr::addr_of_mut!(BAND) };
         let mut top = 0;
@@ -116,7 +121,7 @@ mod capture {
             let band = &mut band[..rows as usize * WIDTH as usize];
             band.fill(0);
             display::capture_into(band, top);
-            draw_area(layers, Rect::new(0, top, WIDTH, rows), pack);
+            draw_area(screen, Rect::new(0, top, WIDTH, rows), pack);
             display::end_capture();
             let bytes = unsafe { core::slice::from_raw_parts(band.as_ptr() as *const u8, band.len() * 2) };
             for chunk in bytes.chunks(CHUNK) {

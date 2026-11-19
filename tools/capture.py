@@ -6,6 +6,7 @@ tampon et l'envoie (`ui::render::capture`). Seuls les écrans passés sur le mot
 savent le faire ; les autres répondent qu'ils ne sont pas encore portés.
 
     tools/capture.py ecran.png [--port /dev/ttyACM0]
+    tools/capture.py volume.png --avant "touche plus" --attente 0.8   # ouvre puis capture
 """
 import argparse
 import os
@@ -41,6 +42,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('out')
     parser.add_argument('--port', default='/dev/ttyACM0')
+    parser.add_argument('--avant', action='append', default=[], help='commande envoyée avant la capture (répétable)')
+    parser.add_argument('--attente', type=float, default=0.8, help='secondes après chaque commande --avant')
     args = parser.parse_args()
     fd = os.open(args.port, os.O_RDWR | os.O_NOCTTY)
     tty.setraw(fd)
@@ -49,6 +52,12 @@ def main():
     while time.time() < end:
         if select.select([fd], [], [], 0.1)[0]:
             os.read(fd, 4096)
+    for command in args.avant:
+        os.write(fd, command.encode() + b'\r\n')
+        end = time.time() + args.attente
+        while time.time() < end:
+            if select.select([fd], [], [], 0.05)[0]:
+                os.read(fd, 4096)
     os.write(fd, b'capture\r\n')
     buffer, end = b'', time.time() + TIMEOUT
     size = None

@@ -252,6 +252,12 @@ impl Context {
         if self.player.is_active() && !self.player.is_paused() {
             self.last_use = now;
         }
+        // Version `etapes` : un PC qui a reconnu le port série se sert du lecteur. Sans cela,
+        // l'économie d'énergie l'éteignait au milieu des essais, et câble branché il attendait
+        // un appui long sur Marche, sourd à la console.
+        if cfg!(feature = "etapes") && usb::enumerated() {
+            self.last_use = now;
+        }
         let save_delay = POWER_SAVE_MS[self.settings.get(Choice::PowerSave).min(POWER_SAVE_MS.len() - 1)];
         let idle = save_delay != 0 && now.wrapping_sub(self.last_use) >= save_delay;
         let timer_over = matches!(self.auto_off_at, Some(at) if now.wrapping_sub(at) as i32 >= 0);
@@ -269,10 +275,11 @@ impl Context {
 
     /// Oublie la touche encore enfoncée : son relâchement ne doit pas compter pour
     /// l'écran qui s'ouvre.
-    /// L'écran qui s'ouvre passe (vrai) ou non par le moteur de rendu.
-    pub fn set_renderable(&mut self, renderable: bool) {
-        self.renderable = renderable;
+    /// L'écran qui s'ouvre passe (vrai) ou non par le moteur de rendu. Rend l'ancienne valeur,
+    /// à remettre en refermant l'écran.
+    pub fn set_renderable(&mut self, renderable: bool) -> bool {
         self.capture_request = false;
+        core::mem::replace(&mut self.renderable, renderable)
     }
 
     /// Version `etapes` : demande à l'écran en cours de se capturer. Faux s'il ne le sait pas.

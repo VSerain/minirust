@@ -266,6 +266,11 @@ pub fn connected() -> bool {
     serial().open
 }
 
+/// Vrai quand un PC a reconnu le lecteur (port configuré), même s'il n'a pas le port ouvert.
+pub fn enumerated() -> bool {
+    serial().configured
+}
+
 /// Traite ce que le PC a envoyé et envoie ce qui attend. À appeler souvent.
 pub fn poll() {
     if !serial().started {

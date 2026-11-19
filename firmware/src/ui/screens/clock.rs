@@ -7,7 +7,8 @@ use crate::resources::{Image, Pack, Text};
 use crate::ui::components::{background, text};
 use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
-use crate::ui::render::{render, Component, Dirty};
+use crate::ui::navigator::{self, Event, Nav, Screen};
+use crate::ui::render::{Component, Dirty, Layers};
 use echo_sdk::display::{Rect, WIDTH};
 
 const DATE_Y: u16 = 15;
@@ -104,12 +105,6 @@ impl Clock {
         }
     }
 
-    /// Du fond vers le dessus.
-    fn layers(&self) -> [&dyn Component; 6] {
-        let [a, b, c, d] = &self.digits;
-        [&self.backdrop, &self.date, a, b, c, d]
-    }
-
     /// Met l'heure à jour : seuls la date et les chiffres qui changent sont à redessiner.
     fn update(&mut self, ctx: &Context, before: DateTime, now: DateTime, dirty: &mut Dirty) {
         if now.day != before.day {
@@ -125,28 +120,47 @@ impl Clock {
     }
 }
 
+impl Layers for Clock {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        visit(&self.backdrop);
+        visit(&self.date);
+        for digit in &self.digits {
+            visit(digit);
+        }
+    }
+}
+
+/// L'horloge et l'heure qu'elle montre.
+struct ClockScreen {
+    clock: Clock,
+    shown: DateTime,
+}
+
+impl Layers for ClockScreen {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        self.clock.layers(visit);
+    }
+}
+
+impl Screen for ClockScreen {
+    fn event(&mut self, ctx: &mut Context, event: Event, dirty: &mut Dirty) -> Nav {
+        if let Event::Gesture(Gesture::Down(_)) = event {
+            return Nav::Close;
+        }
+        let now = ctx.wall_clock.now();
+        if (now.hour, now.minute) != (self.shown.hour, self.shown.minute) {
+            self.clock.update(ctx, self.shown, now, dirty);
+            self.shown = now;
+        }
+        Nav::Stay
+    }
+}
+
 /// Montre l'heure jusqu'à la prochaine touche.
 pub fn run(ctx: &mut Context) {
     ctx.absorb_keys();
-    let mut now = ctx.wall_clock.now();
-    let mut clock = Clock::new(ctx, now);
-    let mut dirty = Dirty::all();
-    ctx.set_renderable(true);
-    loop {
-        render(&clock.layers(), &mut dirty, &mut ctx.pack);
-        #[cfg(feature = "etapes")]
-        if ctx.take_capture_request() {
-            crate::ui::render::capture(&clock.layers(), &mut ctx.pack);
-        }
-        if let Some(Gesture::Down(_)) = ctx.gesture() {
-            break;
-        }
-        let current = ctx.wall_clock.now();
-        if (current.hour, current.minute) != (now.hour, now.minute) {
-            clock.update(ctx, now, current, &mut dirty);
-            now = current;
-        }
-    }
-    ctx.set_renderable(false);
+    let now = ctx.wall_clock.now();
+    let clock = Clock::new(ctx, now);
+    navigator::run(ctx, &mut ClockScreen { clock, shown: now });
     ctx.absorb_keys();
 }
