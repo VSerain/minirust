@@ -54,6 +54,8 @@ fn run() -> ! {
     // Version de diagnostic : chaque étape du lancement d'un morceau s'écrit en bas.
     #[cfg(feature = "etapes")]
     engine::trace::show_with(ui::components::step_line::draw, ui::components::step_line::draw_values, ui::components::step_line::draw_status);
+    #[cfg(feature = "etapes")]
+    clock::watch_ticks(ui::console::watch_stuck_loop);
     uart::write_str("echo-firmware: demarrage\n");
 
     // Chaque étape s'écrit à l'écran dès qu'elle est finie, sans rien attendre.

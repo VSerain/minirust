@@ -8,6 +8,9 @@
 //! - `etat` : volume, lecture, piste, position, écran, titre ;
 //! - `lire ADRESSE [MOTS]` : mots de 32 bits en hexadécimal (mémoire ou registres) ;
 //! - `ecrire ADRESSE VALEUR` : écrit un mot de 32 bits ;
+//!
+//! Adresses et valeurs de `lire` et `ecrire` sont en hexadécimal, avec ou sans `0x` : en
+//! décimal par défaut, `lire 40180030` visait 0x0265193E et le lecteur plantait (faute de bus).
 //! - `vitesse 96|232` : fréquence du cœur pendant la lecture ;
 //! - `charger CODE DONNEES CRC` : reçoit un firmware en octets bruts et le lance à la place de
 //!   celui-ci, sans rien écrire en flash (`tools/usb_load.py` s'en charge).
@@ -100,7 +103,36 @@ impl Reply {
 }
 
 /// Lit ce que le PC a envoyé et exécute chaque ligne complète.
+/// Dernier passage de la boucle principale dans `poll`, en ms.
+static LOOP_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Prochain relevé de `watch_stuck_loop`, en ms.
+static STUCK_REPORT_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Boucle absente depuis plus longtemps : on dit où le code est coincé, quatre fois par seconde.
+const STUCK_MS: u32 = 300;
+const STUCK_EVERY_MS: u32 = 250;
+
+/// Sous interruption, toutes les 10 ms (`clock::watch_ticks`) : si la boucle principale ne
+/// passe plus, envoie le PC et le LR du code interrompu sur le port (réponse `coince`), en
+/// servant l'USB d'ici. Sur le vrai lecteur, un lecteur figé laissait sinon le PC sans rien.
+pub fn watch_stuck_loop(pc: u32, lr: u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let taken = PROFILE_LEN.load(Relaxed);
+    if taken < PROFILE_SAMPLES {
+        unsafe { core::ptr::addr_of_mut!(PROFILE[taken]).write_volatile(pc) };
+        PROFILE_LEN.store(taken + 1, Relaxed);
+    }
+    let now = clock::now_ms();
+    let away = now.wrapping_sub(LOOP_MS.load(Relaxed));
+    if LOOP_MS.load(Relaxed) == 0 || away < STUCK_MS || (now.wrapping_sub(STUCK_REPORT_MS.load(Relaxed)) as i32) < 0 {
+        return;
+    }
+    STUCK_REPORT_MS.store(now.wrapping_add(STUCK_EVERY_MS), Relaxed);
+    Reply::new().push(b"coince pc ").hex(pc).push(b" lr ").hex(lr).push(b" depuis ").decimal(away).push(b" ms").send();
+    usb::poll();
+}
+
 pub fn poll(ctx: &mut Context) {
+    LOOP_MS.store(clock::now_ms(), core::sync::atomic::Ordering::Relaxed);
     let greeted = unsafe { &mut *core::ptr::addr_of_mut!(GREETED) };
     if !*greeted && usb::connected() {
         *greeted = true;
@@ -137,6 +169,18 @@ fn number(word: &[u8]) -> Option<u32> {
     digits.iter().try_fold(0u32, |n, c| Some(n.checked_mul(radix)?.checked_add((*c as char).to_digit(radix)?)?))
 }
 
+/// Une adresse ou une valeur de registre : toujours en hexadécimal.
+fn hex(word: &[u8]) -> Option<u32> {
+    let digits = match word {
+        [b'0', b'x' | b'X', rest @ ..] => rest,
+        _ => word,
+    };
+    if digits.is_empty() || digits.len() > 8 {
+        return None;
+    }
+    digits.iter().try_fold(0u32, |n, c| Some(n << 4 | (*c as char).to_digit(16)?))
+}
+
 fn key(name: &[u8]) -> Option<Key> {
     Some(match name {
         b"play" => Key::Play,
@@ -156,7 +200,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | profil [N]");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -173,12 +217,13 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
         },
         b"etat" => state(ctx, &mut reply),
+        b"profil" => profile(first.and_then(number), &mut reply),
         b"vitesse" => {
             let slow = first == Some(b"96");
             crate::engine::playback::player::force_slow_playback(slow, ctx.player.is_active());
             reply.push(b"coeur ").decimal(echo_sdk::clock::core_hz() / 1_000_000).push(b" MHz");
         }
-        b"lire" => match first.and_then(number) {
+        b"lire" => match first.and_then(hex) {
             Some(address) => {
                 let count = second.and_then(number).unwrap_or(1).clamp(1, MAX_WORDS);
                 for i in 0..count {
@@ -207,7 +252,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
                 }
             }
         }
-        b"ecrire" => match (first.and_then(number), second.and_then(number)) {
+        b"ecrire" => match (first.and_then(hex), second.and_then(hex)) {
             (Some(address), Some(value)) => {
                 reg::write(address, value);
                 reply.hex(address).push(b" <- ").hex(value);
@@ -258,6 +303,36 @@ fn load(ctx: &mut Context, code: u32, data: u32, crc: u32) {
         usb::poll();
     }
     unsafe { reload::jump(STAGING, code, data) }
+}
+
+/// Adresses relevées par `profil`, une toutes les 10 ms.
+const PROFILE_SAMPLES: usize = 1024;
+static mut PROFILE: [u32; PROFILE_SAMPLES] = [0; PROFILE_SAMPLES];
+static PROFILE_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(PROFILE_SAMPLES);
+const PROFILE_PER_LINE: usize = 8;
+const PROFILE_PER_READ: usize = 128;
+
+/// `profil` : relève l'adresse du code interrompu à chaque tick (10 ms), 1024 fois (~10 s).
+/// `profil N` : rend 128 adresses à partir de la N-ième, à traduire en fonctions sur le PC.
+fn profile(from: Option<u32>, reply: &mut Reply) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let Some(from) = from else {
+        PROFILE_LEN.store(0, Relaxed);
+        reply.push(b"profil lance");
+        return;
+    };
+    let len = PROFILE_LEN.load(Relaxed);
+    let samples = unsafe { &*core::ptr::addr_of!(PROFILE) };
+    let end = (from as usize + PROFILE_PER_READ).min(len);
+    reply.push(b"profil ").decimal(len as u32);
+    for (i, pc) in samples[(from as usize).min(end)..end].iter().enumerate() {
+        if i % PROFILE_PER_LINE == 0 {
+            reply.send();
+            *reply = Reply::new();
+            reply.push(b"pcs");
+        }
+        reply.push(b" ").hex(*pc);
+    }
 }
 
 fn state(ctx: &mut Context, reply: &mut Reply) {

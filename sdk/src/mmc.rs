@@ -94,10 +94,16 @@ const DIVIDER_NONE: u32 = 0;
 /// Largeur du bus de données : `CTYPE` à 1, et l'argument d'ACMD6 qui l'annonce à la carte.
 const BUS_4_BITS: u32 = 1;
 const ACMD6_4_BITS: u32 = 2;
-/// Carte microSD après identification : valeur de l'origine quand elle lit la carte (relevée
-/// sur MINIV400). Nous avions `0x009F_0080`, et l'actualisation de la médiathèque était très
-/// lente sur le vrai lecteur.
-const SD_CLOCK_FAST: u32 = 0x009F_001F;
+/// Carte microSD après identification, source PLL (bit 7 à 0) : diviseur 32 avec le cœur à
+/// 232 MHz (PLL à 1392 MHz, carte vers 5,4 MHz après `DIVIDER_FAST`), comme l'origine quand
+/// elle lit la carte. À 96 MHz, la PLL ne sort que 96 MHz : ce même diviseur laissait la carte
+/// vers 375 kHz, quatorze fois trop lente (son haché, médiathèque interminable). Le diviseur 2
+/// y donne 48 MHz, soit 6 MHz pour la carte. Le champ vaut diviseur − 1, et le bit 7 choisirait
+/// le quartz à 24 MHz (routine de l'origine `0x0305F832`).
+const SD_CLOCK_232: u32 = 0x009F_001F;
+const SD_CLOCK_96: u32 = 0x009F_0001;
+/// Pendant l'identification : quartz à 24 MHz divisé par 32 (valeur de l'origine au départ).
+const SD_CLOCK_IDENTIFY: u32 = 0x009F_009F;
 
 /// À l'état bas quand une carte est dans le lecteur.
 const CARD_DETECT: Pin = Pin::new(0, 11);
@@ -114,11 +120,19 @@ pub fn internal_is_sd_nand() -> bool {
 
 static INTERNAL_SD_NAND: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Recale l'horloge de la mémoire interne après un changement d'horloge du cœur.
-pub fn follow_core_clock() {
+/// La carte microSD est passée à sa vitesse de lecture : son horloge suit alors le cœur.
+static SD_CARD_FAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Recale les horloges du stockage sur celle du cœur. Appelée par `clock::set_core_clock`
+/// à chaque changement de vitesse, et par l'initialisation de chaque contrôleur.
+pub(crate) fn follow_core_clock() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let fast = crate::clock::core_hz() > 150_000_000;
     if internal_is_sd_nand() {
-        let fast = crate::clock::core_hz() > 150_000_000;
         reg::write(CRU_STORAGE_CLOCK, if fast { SD_NAND_CLOCK_232 } else { SD_NAND_CLOCK_FAST });
+    }
+    if SD_CARD_FAST.load(Relaxed) {
+        reg::write(CRU_STORAGE_CLOCK, if fast { SD_CLOCK_232 } else { SD_CLOCK_96 });
     }
 }
 
@@ -224,6 +238,12 @@ impl Host {
     /// Met le contrôleur en route, dans l'ordre du firmware d'origine.
     fn setup(&self) -> Result<(), Error> {
         let b = self.base;
+        if b == SD {
+            // Identification sur le quartz, comme l'origine : une carte réinsérée repartait
+            // sinon de l'horloge rapide de la précédente.
+            SD_CARD_FAST.store(false, core::sync::atomic::Ordering::Relaxed);
+            reg::write(CRU_STORAGE_CLOCK, SD_CLOCK_IDENTIFY);
+        }
         reg::write(b + CTRL, RESET_ALL);
         for _ in 0..POLL_LIMIT {
             if reg::read(b + CTRL) & RESET_ALL == 0 {
@@ -244,7 +264,12 @@ impl Host {
 
     /// Passe à la vitesse normale, une fois la carte identifiée.
     fn go_fast(&self) -> Result<(), Error> {
-        reg::write(CRU_STORAGE_CLOCK, if self.base == EMMC { EMMC_CLOCK_FAST } else { SD_CLOCK_FAST });
+        if self.base == EMMC {
+            reg::write(CRU_STORAGE_CLOCK, EMMC_CLOCK_FAST);
+        } else {
+            SD_CARD_FAST.store(true, core::sync::atomic::Ordering::Relaxed);
+            follow_core_clock();
+        }
         self.set_divider(DIVIDER_FAST)
     }
 
@@ -355,7 +380,7 @@ impl Host {
             // SD NAND du 512 Mo : l'horloge de l'origine, sans diviser. Le réglage de l'eMMC
             // du 8 Go, avec un diviseur de 4, rendait l'interface très lente sur le vrai lecteur.
             INTERNAL_SD_NAND.store(true, core::sync::atomic::Ordering::Relaxed);
-            reg::write(CRU_STORAGE_CLOCK, SD_NAND_CLOCK_FAST);
+            follow_core_clock();
             self.set_divider(DIVIDER_NONE)?;
         } else {
             self.go_fast()?;

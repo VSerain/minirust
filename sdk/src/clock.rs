@@ -33,16 +33,36 @@ fn period() -> u32 {
     core_hz() / TICKS_PER_SECOND
 }
 
-/// Passe le cœur à l'horloge `clock` et recale le temps : SysTick garde sa période de 10 ms.
-/// Les pilotes qui dépendent de la fréquence (stockage, I2C) sont à recaler par l'appelant.
+/// Un pilote à prévenir avant et après chaque changement d'horloge (l'USB, quand il tourne).
+/// Inscrit par le pilote lui-même : sans lui, rien n'est lié dans l'image.
+static mut CHANGE_HOOKS: Option<(fn(), fn())> = None;
+
+/// Inscrit le pilote à prévenir autour des changements d'horloge.
+pub(crate) fn on_change(before: fn(), after: fn()) {
+    unsafe { core::ptr::addr_of_mut!(CHANGE_HOOKS).write_volatile(Some((before, after))) };
+}
+
+/// Passe le cœur à l'horloge `clock`, et recale d'un coup tout ce qui en dépend : le temps
+/// (SysTick garde sa période de 10 ms), la temporisation de l'écran (dans `board`), les
+/// horloges du stockage et le diviseur d'I2C0 ; l'USB est mis en attente pendant le changement. Le seul endroit où la vitesse change : recaler
+/// chaque pilote à part en oubliait (la carte microSD restait 14 fois trop lente à 96 MHz).
 pub fn set_core_clock(clock: &crate::board::CoreClock) {
     if core_hz() == clock.hz {
         return;
     }
+    let hooks = unsafe { core::ptr::addr_of!(CHANGE_HOOKS).read_volatile() };
+    if let Some((before, _)) = hooks {
+        before();
+    }
     crate::board::set_core_clock(clock);
+    if let Some((_, after)) = hooks {
+        after();
+    }
     unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(CORE_HZ), clock.hz) };
     reg::write(SYST_RVR, period() - 1);
     reg::write(SYST_CVR, 0);
+    crate::mmc::follow_core_clock();
+    crate::i2c::follow_core_clock();
 }
 
 /// Démarre le compteur. À appeler une fois au démarrage, après `interrupts::start`.
@@ -52,10 +72,41 @@ pub fn start() {
     reg::write(SYST_CSR, ENABLE_WITH_INTERRUPT);
 }
 
-/// Interruption SysTick.
-pub(crate) unsafe extern "C" fn on_tick() {
+// Entrée de SysTick : retrouve la pile où le processeur a rangé les registres de ce qu'il
+// interrompt, pour que `echo_on_tick` sache où en était le code (voir `watch_ticks`).
+core::arch::global_asm!(
+    ".section .text.echo_tick,\"ax\",%progbits",
+    ".global echo_tick_entry",
+    ".thumb_func",
+    "echo_tick_entry:",
+    "tst lr, #4",
+    "ite eq",
+    "mrseq r0, msp",
+    "mrsne r0, psp",
+    "b echo_on_tick",
+);
+
+extern "C" {
+    pub(crate) fn echo_tick_entry();
+}
+
+/// Appelée à chaque tick avec l'adresse interrompue (PC) et LR, si inscrite.
+static mut TICK_WATCH: Option<fn(u32, u32)> = None;
+
+/// Inscrit une fonction appelée sous interruption à chaque tick (10 ms) avec le PC et le LR
+/// du code interrompu : de quoi dire où une boucle principale figée est coincée.
+pub fn watch_ticks(watch: fn(u32, u32)) {
+    unsafe { core::ptr::addr_of_mut!(TICK_WATCH).write_volatile(Some(watch)) };
+}
+
+#[no_mangle]
+unsafe extern "C" fn echo_on_tick(frame: *const u32) {
     TICKS.fetch_add(1, Ordering::Relaxed);
     crate::watchdog::feed();
+    if let Some(watch) = core::ptr::addr_of!(TICK_WATCH).read_volatile() {
+        // Pile d'exception : r0 r1 r2 r3 r12 lr pc xpsr.
+        watch(frame.add(6).read_volatile(), frame.add(5).read_volatile());
+    }
 }
 
 /// Attend au moins `us` microsecondes, en bouclant (le CPU reste occupé).

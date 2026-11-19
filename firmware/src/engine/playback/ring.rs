@@ -64,6 +64,22 @@ impl Ring {
         WRITE.store(position.wrapping_add(1), Ordering::Relaxed);
     }
 
+    /// Place libre contiguë à l'écriture, à remplir puis à valider par `commit`. Remplir un
+    /// bloc puis avancer le compteur une fois coûte bien moins sur le vrai lecteur qu'un
+    /// `push` (compteur et barrière) par échantillon.
+    pub fn spare(&mut self) -> &'static mut [u32] {
+        let start = write() % CAPACITY;
+        let count = self.free().min(CAPACITY - start);
+        &mut samples()[start..start + count]
+    }
+
+    /// Valide `count` échantillons écrits dans `spare`.
+    pub fn commit(&mut self, count: usize) {
+        // L'interruption ne doit voir le nouveau compteur qu'une fois les échantillons écrits.
+        compiler_fence(Ordering::Release);
+        WRITE.store(write().wrapping_add(count), Ordering::Relaxed);
+    }
+
     /// Plus longue suite d'échantillons sans repasser par le début, limitée à `limit`.
     pub fn contiguous(&self, limit: usize) -> &'static [u32] {
         let start = read() % CAPACITY;

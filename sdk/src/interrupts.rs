@@ -35,7 +35,7 @@ const fn table() -> Table {
     let mut vectors: [Handler; VECTORS] = [unexpected; VECTORS];
     // Saute les fautes des sondes de `probe` ; les autres bouclent, comme `unexpected`.
     vectors[VECTOR_HARD_FAULT] = probe::echo_fault_entry;
-    vectors[VECTOR_SYSTICK] = clock::on_tick;
+    vectors[VECTOR_SYSTICK] = clock::echo_tick_entry;
     vectors[SYSTEM_VECTORS + IRQ_DMA as usize] = audio::on_dma;
     let mut channel = 0;
     while channel < 4 {

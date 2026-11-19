@@ -14,6 +14,10 @@ const POWER_HOLD: u32 = 1 << 6;
 const PLL_CONTROL: u32 = 0x4018_0004;
 const PLL_LOCKED: u32 = 1 << 10;
 const PLL_POLL_LIMIT: u32 = 1_000_000;
+/// Attente du verrouillage de la PLL : une microseconde par essai, comme l'origine.
+const PLL_LOCK_TRIES: u32 = 240_000;
+/// Lectures « verrouillée » de suite exigées avant de basculer.
+const PLL_LOCK_STEADY: u32 = 8;
 /// Sélection de l'horloge du cœur : bit 0 à 1, la PLL ; à 0, le quartz.
 const CLOCK_SOURCE: u32 = 0x4018_0010;
 const CLOCK_DIVIDERS: u32 = 0x4018_0014;
@@ -324,13 +328,29 @@ pub fn set_core_clock(clock: &CoreClock) {
         reg::write(PLL_CONTROL, 0x4000_0000);
         reg::write(GRF_MEMORY_TIMING, clock.memory.0);
         reg::write(GRF_MEMORY_TIMING, clock.memory.1);
-        for _ in 0..PLL_POLL_LIMIT {
-            if reg::read(PLL_CONTROL) & PLL_LOCKED != 0 {
-                break;
-            }
-        }
+        wait_for_pll_lock();
+        // Une microseconde entre chaque étape, comme l'origine : enchaînées, la bascule
+        // pouvait se faire avant que les diviseurs aient pris.
         reg::write(CLOCK_DIVIDERS, clock.dividers);
+        crate::clock::delay_us(1);
         reg::write(CLOCK_MUX, clock.bus);
+        crate::clock::delay_us(1);
         reg::write(CLOCK_SOURCE, 0x0001_0001);
     });
+}
+
+/// Attend que la PLL soit verrouillée, comme l'origine (`0x030523A2`) : une microseconde avant
+/// chaque lecture du bit, au plus ~240 ms. Lu aussitôt la PLL rallumée, ce bit pouvait encore
+/// dire « verrouillée » : on basculait sur une PLL instable, et le cœur restait bien plus lent
+/// que prévu (vrai lecteur, au lancement d'un morceau : son haché, temps qui avançait dix fois
+/// trop lentement, USB figé). On exige en plus plusieurs lectures de suite.
+fn wait_for_pll_lock() {
+    let mut steady = 0;
+    for _ in 0..PLL_LOCK_TRIES {
+        crate::clock::delay_us(1);
+        steady = if reg::read(PLL_CONTROL) & PLL_LOCKED != 0 { steady + 1 } else { 0 };
+        if steady >= PLL_LOCK_STEADY {
+            return;
+        }
+    }
 }

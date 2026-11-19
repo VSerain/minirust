@@ -12,7 +12,6 @@ fn set_speed(fast: bool) {
     }
     let fast = fast && !SLOW_PLAYBACK.load(core::sync::atomic::Ordering::Relaxed);
     clock::set_core_clock(if fast { &echo_sdk::board::CLOCK_232_MHZ } else { &echo_sdk::board::CLOCK_96_MHZ });
-    echo_sdk::mmc::follow_core_clock();
 }
 
 /// Version `etapes`, commande `vitesse` : lecture à 96 MHz, pour mesurer si la marge suffit

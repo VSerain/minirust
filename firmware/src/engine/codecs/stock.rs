@@ -353,7 +353,11 @@ impl StockCodec {
         let frames = word(result + RESULT_FRAMES) as usize;
         let count = (frames - self.taken).min(FRAMES_PER_PUMP).min(sink.free_frames());
         let samples = word(result + RESULT_SAMPLES) as *const u8;
-        if self.bits == 16 {
+        if self.bits == 16 && samples as usize % 4 == 0 {
+            // Un mot par trame, lu d'un coup dans la RAM du cœur 1, au lieu de quatre octets.
+            let frames = unsafe { core::slice::from_raw_parts((samples as *const u32).add(self.taken), count) };
+            sink.push_16_frames(frames);
+        } else if self.bits == 16 {
             let bytes = unsafe { core::slice::from_raw_parts(samples.add(self.taken * 4), count * 4) };
             for f in bytes.chunks_exact(4) {
                 sink.push_16(i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]]));

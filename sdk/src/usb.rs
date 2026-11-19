@@ -78,6 +78,15 @@ const AHB_IDLE: u32 = 1 << 31;
 const FLUSH_ALL_TX: u32 = 0x10 << 6 | 1 << 5;
 const FLUSH_RX: u32 = 1 << 4;
 const SOFT_DISCONNECT: u32 = 1 << 1;
+/// `DCTL` : poser puis lever le NAK global, en entrée (IN) et en sortie (OUT).
+const SET_IN_NAK: u32 = 1 << 7;
+const CLEAR_IN_NAK: u32 = 1 << 8;
+const SET_OUT_NAK: u32 = 1 << 9;
+const CLEAR_OUT_NAK: u32 = 1 << 10;
+/// `GINTSTS` : le NAK global est en place.
+const IN_NAK_EFFECTIVE: u32 = 1 << 6;
+const OUT_NAK_EFFECTIVE: u32 = 1 << 7;
+const NAK_WAIT_LIMIT: u32 = 100_000;
 /// GAHBCFG : seuil « FIFO d'émission vide » à vide complet, comme l'origine.
 const AHB_CONFIG: u32 = 0x80;
 const RXFLVL: u32 = 1 << 4;
@@ -85,6 +94,9 @@ const USBRST: u32 = 1 << 12;
 const ENUMDNE: u32 = 1 << 13;
 const EPENA: u32 = 1 << 31;
 const SNAK: u32 = 1 << 27;
+/// `DIEPCTL` : arrêter le point ; `DIEPINT` : il est arrêté.
+const EPDIS: u32 = 1 << 30;
+const EP_DISABLED: u32 = 1 << 1;
 const CNAK: u32 = 1 << 26;
 const SETD0PID: u32 = 1 << 28;
 const STALL: u32 = 1 << 21;
@@ -232,6 +244,7 @@ pub fn start() {
     reg::write(GINTMSK, 0);
     let s = serial();
     (s.started, s.configured, s.open, s.sending) = (true, false, false, 0);
+    crate::clock::on_change(hold_for_clock_change, release_after_clock_change);
     s.line_coding = DEFAULT_LINE;
     reg::modify(DCTL, |v| v & !SOFT_DISCONNECT);
 }
@@ -298,6 +311,44 @@ fn on_reset() {
 fn arm_ep0_out() {
     reg::write(doeptsiz(0), SETUP_COUNT | 1 << PACKET_SHIFT | EP0_SIZE as u32);
     reg::write(doepctl(0), EPENA | CNAK);
+}
+
+/// À appeler juste avant un changement d'horloge du cœur : le contrôleur répond NAK au PC sur
+/// tous ses points, qui réessaie ensuite tout seul. Pendant le changement, tout tourne un
+/// instant sur le quartz à 24 MHz, trop lent pour l'USB haute vitesse : un paquet qui passait
+/// alors figeait le contrôleur pour de bon (vrai lecteur, au lancement ou à la fin d'un
+/// morceau, quand la vitesse change). Inscrite auprès de `clock` par `start`.
+fn hold_for_clock_change() {
+    reg::modify(DCTL, |v| v | SET_IN_NAK | SET_OUT_NAK);
+    for _ in 0..NAK_WAIT_LIMIT {
+        let status = reg::read(GINTSTS);
+        if status & IN_NAK_EFFECTIVE != 0 && status & OUT_NAK_EFFECTIVE != 0 {
+            break;
+        }
+        // Le NAK de sortie ne prend effet qu'une fois la FIFO de réception vidée.
+        if status & RXFLVL != 0 {
+            receive();
+        }
+    }
+    // Le NAK n'arrête que les paquets à venir : celui qui attend dans la FIFO d'émission
+    // (partagée) pouvait y rester à moitié parti. La FIFO ne laissait plus que 4 octets de
+    // place, les paquets suivants sortaient par 4 octets, puis plus rien. On arrête les points
+    // d'envoi, on vide la FIFO, et le paquet repart de l'anneau, où il est encore.
+    for ep in [DATA_EP, NOTIFY_EP] {
+        if reg::read(diepctl(ep)) & EPENA != 0 {
+            reg::modify(diepctl(ep), |v| v | EPDIS | SNAK);
+            wait_for(diepint(ep), EP_DISABLED, true);
+            reg::write(diepint(ep), EP_DISABLED);
+        }
+    }
+    reg::write(GRSTCTL, FLUSH_ALL_TX);
+    wait_for(GRSTCTL, 1 << 5, false);
+    serial().sending = 0;
+}
+
+/// Rouvre le contrôleur après le changement d'horloge.
+fn release_after_clock_change() {
+    reg::modify(DCTL, |v| v | CLEAR_IN_NAK | CLEAR_OUT_NAK);
 }
 
 /// Prend une entrée de la FIFO de réception.

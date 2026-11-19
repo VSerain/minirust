@@ -72,7 +72,19 @@ pub fn setup_i2c0() {
     reg::write(GRF_I2C0_SELECT, GRF_I2C0_VALUE);
     reg::write(GRF_I2C0_PINS, GRF_I2C0_SDA);
     reg::write(GRF_I2C0_PINS, GRF_I2C0_SCL);
-    // L'origine règle ce diviseur selon l'horloge du cœur : 96 MHz, ou 232 en lecture.
+    I2C0_READY.store(true, core::sync::atomic::Ordering::Relaxed);
+    follow_core_clock();
+}
+
+/// I2C0 a son horloge et sa remise à zéro faites : son diviseur peut s'écrire.
+static I2C0_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// L'origine règle le diviseur d'I2C0 selon l'horloge du cœur : 96 MHz, ou 232 en lecture.
+/// Appelée par `clock::set_core_clock` à chaque changement de vitesse.
+pub(crate) fn follow_core_clock() {
+    if !I2C0_READY.load(core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let divider = if crate::clock::core_hz() > FAST_CORE_HZ { I2C0_DIVIDER_FAST } else { I2C0_DIVIDER };
     reg::write(I2C0 + CLOCK_DIVIDER, divider);
 }

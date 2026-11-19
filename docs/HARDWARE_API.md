@@ -344,6 +344,16 @@ Contrôleur Synopsys standard. Points propres à ce firmware :
 `+0x00/+0x04/+0x08` configuration PLL. Le bit 10 de `+0x04` indique le verrouillage.
 Tick système 96 MHz après init.
 
+`+0x30` : horloges du stockage, écriture à masque. Bits 0 à 4 : diviseur − 1 de la carte
+microSD, bit 7 : sa source (0 = PLL, 1 = quartz 24 MHz) ; bits 8 à 12 et 15 : la même chose
+pour la mémoire interne (routine de l'origine `0x0305F832`). Sur la PLL, l'horloge **suit la
+vitesse du cœur** : la PLL sort 1392 MHz à 232 MHz, mais seulement 96 MHz à 96 MHz. Il faut donc
+recaler ce registre à chaque changement de vitesse (`clock::set_core_clock` le fait, avec le
+diviseur d'I2C0). Valeurs : carte microSD `0x1F` à 232 MHz (≈ 43,5 MHz, puis `CLKDIV = 4`),
+`0x01` à 96 MHz (48 MHz) ; SD NAND `0x1B` / `0x01` ; identification d'une carte sur le quartz,
+`0x009F009F`. Laissée à `0x1F` à 96 MHz, la carte tournait vers 375 kHz : son haché et lecteur
+figé sur le vrai 512 Mo.
+
 `+0x80` à `+0x9C` : portes d'horloge ; `+0xC0` à `+0xCC` : resets. Écriture à masque
 (16 bits du haut : bits visés ; 16 bits du bas : valeur), un bit à 1 coupe l'horloge ou tient
 le bloc en reset. Le démarrage de l'origine (et `board.rs`) coupe presque tout ; chaque pilote
