@@ -16,7 +16,8 @@ const UI_WIDTH_AT: usize = 32;
 const SMALL_WIDTH_AT: usize = 24;
 /// Hauteur d'une ligne de la police de l'interface, en pixels.
 pub const ROWS: usize = 16;
-const SMALL_ROWS: usize = 12;
+/// Hauteur d'une ligne de la petite police, en pixels.
+pub const SMALL_ROWS: usize = 12;
 const WIDTH_MASK: u8 = 0x1F;
 const CACHE_SLOTS: usize = 256;
 /// Largeur d'une espace, le seul caractère dont le fichier ne dit rien d'utile.

@@ -38,3 +38,21 @@ impl Reels {
         }
     }
 }
+
+/// Les bobines, pour le moteur de rendu : redessinées entières (au retour sur l'écran, à la
+/// capture). Leur animation, elle, dessine directement ce qui change d'une image à l'autre
+/// (`tick`) : rien ne se pose sur elles.
+pub struct ReelsView {
+    pub reels: Reels,
+    pub size: (u16, u16),
+}
+
+impl crate::ui::render::Component for ReelsView {
+    fn area(&self) -> echo_sdk::display::Rect {
+        echo_sdk::display::Rect::new(0, Y, self.size.0, self.size.1)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        self.reels.draw(pack);
+    }
+}

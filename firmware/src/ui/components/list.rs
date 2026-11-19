@@ -202,17 +202,11 @@ pub struct ListFrame {
 }
 
 impl ListFrame {
-    pub fn new(ctx: &crate::ui::context::Context, title: crate::resources::texts::Label) -> ListFrame {
+    pub fn new(title: crate::resources::texts::Label) -> ListFrame {
         ListFrame {
             backdrop: crate::ui::components::background::Backdrop(Image::ListBackground),
-            status: crate::ui::components::status_bar::StatusBar { volume: ctx.settings.volume, title, playing: ctx.player.is_active() },
+            status: crate::ui::components::status_bar::StatusBar { title },
         }
-    }
-
-    /// Reprend volume et lecture, qui ont pu changer pendant un autre écran.
-    pub fn refresh(&mut self, ctx: &crate::ui::context::Context) {
-        self.status.volume = ctx.settings.volume;
-        self.status.playing = ctx.player.is_active();
     }
 
     pub fn layers(&self, visit: &mut dyn FnMut(&dyn crate::ui::render::Component)) {

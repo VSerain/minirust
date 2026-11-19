@@ -30,8 +30,32 @@ fn push_padded(label: &mut Label, value: u32, digits: u32) {
     }
 }
 
-/// `cover` : disposition avec pochette, où la ligne est à droite.
-pub fn draw(stream: &Stream, cover: bool) {
+/// « MP3|44KHZ|16bit|0320kbps », sous les tags ou à droite de la pochette (`cover`).
+pub struct FormatLine {
+    line: Label,
+    cover: bool,
+}
+
+impl FormatLine {
+    pub fn of(stream: &Stream, cover: bool) -> FormatLine {
+        FormatLine { line: label(stream), cover }
+    }
+}
+
+impl crate::ui::render::Component for FormatLine {
+    fn area(&self) -> echo_sdk::display::Rect {
+        let y = if self.cover { COVER_Y } else { Y };
+        echo_sdk::display::Rect::new(0, y, WIDTH, crate::resources::glyphs::SMALL_ROWS as u16)
+    }
+
+    fn draw(&self, _pack: &mut crate::resources::Pack) {
+        let width = text::width_in(Font::Small, self.line.as_slice());
+        let (x, y) = if self.cover { (COVER_CENTER_X - width / 2, COVER_Y) } else { ((WIDTH - width) / 2, Y) };
+        text::draw_in(Font::Small, x, y, self.line.as_slice(), theme::palette().format_line, WIDTH);
+    }
+}
+
+fn label(stream: &Stream) -> Label {
     let mut line = Label::EMPTY;
     push_ascii(&mut line, stream.format().name());
     push_ascii(&mut line, b"|");
@@ -41,7 +65,5 @@ pub fn draw(stream: &Stream, cover: bool) {
     push_ascii(&mut line, b"bit|");
     push_padded(&mut line, stream.bitrate(), BITRATE_DIGITS);
     push_ascii(&mut line, b"kbps");
-    let width = text::width_in(Font::Small, line.as_slice());
-    let (x, y) = if cover { (COVER_CENTER_X - width / 2, COVER_Y) } else { ((WIDTH - width) / 2, Y) };
-    text::draw_in(Font::Small, x, y, line.as_slice(), theme::palette().format_line, WIDTH);
+    line
 }

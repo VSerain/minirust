@@ -12,12 +12,26 @@ use crate::engine::storage::settings::Choice;
 use crate::resources::glyphs::Font;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Pack, Text};
+use crate::ui::components::background::Backdrop;
+use crate::ui::components::cover_art::CoverArt;
+use crate::ui::components::format_line::FormatLine;
+use crate::ui::components::lyrics_panel::LyricsPanel;
 use crate::ui::components::marquee::{self, Background, Marquee, Zone};
-use crate::ui::components::{background, cover_art, format_line, lyrics_panel, player_status, progress_bar, quality_badge, reels, status_bar, time_label, track_counter};
+use crate::ui::components::player_status::PlayerStatus;
+use crate::ui::components::progress_bar::{self, ProgressBar};
+use crate::ui::components::quality_badge::QualityBadge;
+use crate::ui::components::reels::{self, ReelsView};
+use crate::ui::components::status_bar::Edges;
+use crate::ui::components::time_label::TimeLabel;
+use crate::ui::components::track_counter::TrackCounter;
 use crate::ui::context::Context;
+use crate::ui::controls::{self, Action, Press};
 use crate::ui::gestures::Gesture;
+use crate::ui::navigator::{self, Event, Nav, Screen};
+use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme;
 use echo_sdk::clock;
+use echo_sdk::display::Rect;
 use echo_sdk::keys::Key;
 
 const UNKNOWN: Text = Text(24);
@@ -28,8 +42,6 @@ const STATE_X: u16 = 5;
 const STATE_Y: u16 = 152;
 const STATE_WIDTH: u16 = 12;
 const STATE_HEIGHT: u16 = 13;
-/// Avance ou recul à chaque répétition d'un appui long.
-const SEEK_STEP_MS: i32 = 8000;
 const MILLISECONDS: u32 = 1000;
 
 const fn zone(x: u16, y: u16, width: u16, font: Font, centered: bool, background: Image) -> Zone {
@@ -72,58 +84,14 @@ const COVER_LAYOUT: Layout = Layout {
 /// Valeur de l'option « pochette » quand elle est active.
 const COVER_ON: usize = 0;
 
-/// Ce que font les touches plus et moins. La touche plus vise le morceau précédent et le
-/// retour en arrière, la touche moins le contraire.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Action {
-    /// Ouvre l'écran de volume sans rien changer.
-    ShowVolume,
-    /// Ouvre l'écran de volume et applique la touche.
-    StepVolume,
-    ChangeTrack,
-    Seek,
-}
-
-/// Modes de touches, dans l'ordre des options : clic, double clic et appui long.
-const KEY_MODES: [[Action; 3]; 3] = [
-    [Action::ShowVolume, Action::ChangeTrack, Action::Seek],
-    [Action::ChangeTrack, Action::ShowVolume, Action::Seek],
-    [Action::StepVolume, Action::StepVolume, Action::ChangeTrack],
-];
-const ON_CLICK: usize = 0;
-const ON_DOUBLE: usize = 1;
-const ON_LONG: usize = 2;
-
 /// Pourquoi on quitte l'écran.
 pub enum Exit {
     List,
     Home,
 }
 
-/// Ce qui bouge à l'écran, et ce qui y est affiché.
-struct View {
-    layout: &'static Layout,
-    /// Vrai si le panneau de paroles remplace les tags : pochette et paroles à la fois.
-    panel: bool,
-    /// État lecture ou pause à l'écran : le casque peut le changer sans passer par ici.
-    paused: bool,
-    /// Vrai une fois la pochette à l'écran.
-    cover_drawn: bool,
-    title: Marquee,
-    /// Ligne de paroles affichée à la place du titre.
-    lyric: Option<usize>,
-    artist: Marquee,
-    album: Marquee,
-    genre: Marquee,
-    reels: reels::Reels,
-    next_step: u32,
-    shown_second: u32,
-    /// Position pendant un appui long, en millisecondes.
-    seeking: Option<i32>,
-}
-
 /// Le texte d'un tag, ou « Inconnu » s'il manque.
-fn or_unknown(ctx: &Context, value: crate::resources::texts::Label) -> crate::resources::texts::Label {
+fn or_unknown(ctx: &Context, value: Label) -> Label {
     if value.is_empty() {
         ctx.text(UNKNOWN)
     } else {
@@ -131,177 +99,330 @@ fn or_unknown(ctx: &Context, value: crate::resources::texts::Label) -> crate::re
     }
 }
 
-impl View {
-    fn new(ctx: &Context) -> View {
-        let tags = *ctx.player.tags();
-        let layout = if ctx.settings.get(Choice::CoverArt) == COVER_ON { &COVER_LAYOUT } else { &REELS_LAYOUT };
-        View {
-            layout,
-            panel: layout.cover && ctx.player.has_lyrics(),
-            paused: ctx.player.is_paused(),
-            cover_drawn: false,
-            title: Marquee::new(colored(layout.title), tags.title),
+/// L'icône lecture ou pause, en bas à gauche.
+struct StateIcon {
+    paused: bool,
+}
+
+impl Component for StateIcon {
+    fn area(&self) -> Rect {
+        Rect::new(STATE_X, STATE_Y, STATE_WIDTH, STATE_HEIGHT)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        pack.draw(if self.paused { Image::PauseIcon } else { Image::PlayIcon }, STATE_X, STATE_Y);
+    }
+}
+
+/// Ce que montre le flux en cours : format, badge et durée.
+struct StreamParts {
+    format: FormatLine,
+    badge: QualityBadge,
+    duration: TimeLabel,
+}
+
+/// L'écran de lecture : ses composants, et ce qui bouge.
+struct PlayerScreen {
+    layout: &'static Layout,
+    /// Vrai si le panneau de paroles remplace les tags : pochette et paroles à la fois.
+    panel: bool,
+    backdrop: Backdrop,
+    edges: Edges,
+    counter: TrackCounter,
+    status: PlayerStatus,
+    title: Marquee,
+    artist: Marquee,
+    album: Marquee,
+    genre: Marquee,
+    reels: ReelsView,
+    stream: Option<StreamParts>,
+    lyrics: LyricsPanel,
+    state: StateIcon,
+    cover: CoverArt,
+    progress: ProgressBar,
+    position: TimeLabel,
+    /// Ligne de paroles affichée (panneau, ou à la place du titre).
+    lyric: Option<usize>,
+    next_step: u32,
+    shown_second: u32,
+    /// Position pendant un appui long, en millisecondes.
+    seeking: Option<i32>,
+    serial: u32,
+    was_on: bool,
+    exit: Option<Exit>,
+}
+
+impl PlayerScreen {
+    fn new(ctx: &mut Context) -> PlayerScreen {
+        let digit_height = ctx.pack.size(Image::SmallDigit(0)).map_or(0, |size| size.1);
+        let mut screen = PlayerScreen {
+            layout: &REELS_LAYOUT,
+            panel: false,
+            backdrop: Backdrop(REELS_LAYOUT.background),
+            edges: Edges,
+            counter: TrackCounter { current: 0, total: 0, height: digit_height },
+            status: PlayerStatus::of(&ctx.settings),
+            title: Marquee::new(REELS_LAYOUT.title, Label::EMPTY),
+            artist: Marquee::new(REELS_LAYOUT.artist, Label::EMPTY),
+            album: Marquee::new(REELS_LAYOUT.album, Label::EMPTY),
+            genre: Marquee::new(REELS_LAYOUT.genre, Label::EMPTY),
+            reels: ReelsView { reels: reels::Reels::new(), size: ctx.pack.size(Image::Reel(0)).unwrap_or((0, 0)) },
+            stream: None,
+            lyrics: LyricsPanel { lines: [Label::EMPTY; 3], size: ctx.pack.size(Image::CoverPanelBlank).unwrap_or((0, 0)) },
+            state: StateIcon { paused: false },
+            cover: CoverArt { size: None, blank: ctx.pack.size(Image::CoverBlank).unwrap_or((0, 0)) },
+            progress: ProgressBar { done: 0, knob: ctx.pack.size(Image::ProgressKnob).unwrap_or((0, 0)) },
+            position: TimeLabel { x: TIME_LEFT_X, y: TIME_Y, seconds: 0, height: digit_height },
             lyric: None,
-            artist: Marquee::new(colored(layout.artist), or_unknown(ctx, tags.artist)),
-            album: Marquee::new(colored(layout.album), or_unknown(ctx, tags.album)),
-            genre: Marquee::new(colored(layout.genre), or_unknown(ctx, tags.genre)),
-            reels: reels::Reels::new(),
-            next_step: clock::now_ms() + marquee::STEP_MS,
+            next_step: 0,
             shown_second: u32::MAX,
             seeking: None,
-        }
+            serial: ctx.player.serial(),
+            was_on: ctx.screen_on(),
+            exit: None,
+        };
+        screen.rebuild(ctx, &mut Dirty::new());
+        screen
     }
 
-    fn draw_texts(&self, pack: &mut Pack) {
-        self.title.draw(pack);
+    /// Repart du morceau en cours : disposition, tags, bobines, et tout à redessiner. La
+    /// position d'un appui long en cours est gardée.
+    fn rebuild(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        let tags = *ctx.player.tags();
+        let layout = if ctx.settings.get(Choice::CoverArt) == COVER_ON { &COVER_LAYOUT } else { &REELS_LAYOUT };
+        self.layout = layout;
+        self.panel = layout.cover && ctx.player.has_lyrics();
+        self.backdrop = Backdrop(layout.background);
+        self.title = Marquee::new(colored(layout.title), tags.title);
+        self.artist = Marquee::new(colored(layout.artist), or_unknown(ctx, tags.artist));
+        self.album = Marquee::new(colored(layout.album), or_unknown(ctx, tags.album));
+        self.genre = Marquee::new(colored(layout.genre), or_unknown(ctx, tags.genre));
+        self.reels.reels = reels::Reels::new();
+        self.next_step = clock::now_ms() + marquee::STEP_MS;
+        self.lyric = None;
+        self.redraw(ctx, dirty);
+    }
+
+    /// Tout est à redessiner, dans l'état où l'écran en est (au retour d'un autre écran).
+    fn redraw(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        let (current, total) = ctx.player.counter();
+        self.counter.current = current;
+        self.counter.total = total;
+        self.status = PlayerStatus::of(&ctx.settings);
+        self.stream = ctx.player.stream().map(|stream| StreamParts {
+            format: FormatLine::of(stream, self.layout.cover),
+            badge: QualityBadge::of(&mut ctx.pack, stream, self.layout.cover),
+            duration: TimeLabel { x: TIME_RIGHT_X, y: TIME_Y, seconds: stream.duration_ms() / MILLISECONDS, height: self.position.height },
+        });
         if self.panel {
-            return;
+            let line = ctx.player.lyric_line();
+            self.lyrics.lines = panel_lines(ctx, line);
+            self.lyric = line;
         }
-        self.artist.draw(pack);
-        self.album.draw(pack);
-        self.genre.draw(pack);
+        self.state.paused = ctx.player.is_paused();
+        self.cover.size = if self.layout.cover { ctx.player.cover_size() } else { None };
+        self.shown_second = u32::MAX;
+        dirty.add(Rect::SCREEN);
     }
 
-    fn step_texts(&mut self, pack: &mut Pack) {
+    /// Ce qui bouge, à chaque passage : pochette arrivée, textes qui défilent, pause, paroles,
+    /// temps. Les bobines se dessinent elles-mêmes, d'une image à la suivante.
+    fn animate(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        if self.layout.cover {
+            if let (None, Some(size)) = (self.cover.size, ctx.player.cover_size()) {
+                self.cover.size = Some(size);
+                dirty.add(self.cover.area());
+            }
+        } else if !ctx.player.is_paused() && self.seeking.is_none() {
+            self.reels.reels.tick(&mut ctx.pack);
+        }
         let now = clock::now_ms();
         if now.wrapping_sub(self.next_step) as i32 >= 0 {
             self.next_step = now + marquee::STEP_MS;
-            self.title.step(pack);
-            if self.panel {
-                return;
+            let texts: [&mut Marquee; 4] = [&mut self.title, &mut self.artist, &mut self.album, &mut self.genre];
+            for (i, text) in texts.into_iter().enumerate() {
+                if i > 0 && self.panel {
+                    break;
+                }
+                if text.advance() {
+                    dirty.add(text.area());
+                }
             }
-            self.artist.step(pack);
-            self.album.step(pack);
-            self.genre.step(pack);
         }
-    }
-}
-
-fn draw_state(ctx: &mut Context, background: Image) {
-    let icon = if ctx.player.is_paused() { Image::PauseIcon } else { Image::PlayIcon };
-    ctx.pack.draw_part(background, STATE_X, STATE_Y, STATE_WIDTH, STATE_HEIGHT);
-    ctx.pack.draw(icon, STATE_X, STATE_Y);
-}
-
-fn draw_screen(ctx: &mut Context, view: &mut View) {
-    let (current, total) = ctx.player.counter();
-    let layout = view.layout;
-    background::draw(&mut ctx.pack, layout.background);
-    status_bar::draw_edges(&mut ctx.pack, ctx.settings.volume, true);
-    track_counter::draw(&mut ctx.pack, current, total);
-    player_status::draw(&mut ctx.pack, &ctx.settings);
-    view.draw_texts(&mut ctx.pack);
-    // Le fond avec pochette porte déjà le disque, gardé si le morceau n'en a pas.
-    view.cover_drawn = false;
-    if !layout.cover {
-        view.reels.draw(&mut ctx.pack);
-    }
-    if let Some(stream) = ctx.player.stream() {
-        if !view.panel {
-            format_line::draw(stream, layout.cover);
-            quality_badge::draw(&mut ctx.pack, stream, layout.cover);
+        if ctx.player.is_paused() != self.state.paused {
+            self.state.paused = ctx.player.is_paused();
+            dirty.add(self.state.area());
         }
-        time_label::draw(&mut ctx.pack, TIME_RIGHT_X, TIME_Y, stream.duration_ms() / MILLISECONDS);
+        self.show_lyric(ctx, dirty);
+        self.show_position(ctx, dirty);
     }
-    if view.panel {
+
+    /// La ligne de paroles du moment : dans le panneau avec une pochette, sinon à la place
+    /// du titre.
+    fn show_lyric(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
         let line = ctx.player.lyric_line();
-        draw_panel(ctx, line);
-        view.lyric = line;
+        if line == self.lyric {
+            return;
+        }
+        self.lyric = line;
+        if self.panel {
+            self.lyrics.lines = panel_lines(ctx, line);
+            dirty.add(self.lyrics.area());
+            return;
+        }
+        let Some(line) = line else { return };
+        self.title = Marquee::new(colored(self.layout.title), ctx.player.lyric_text(&mut ctx.drives, line));
+        dirty.add(self.title.area());
     }
-    draw_state(ctx, layout.background);
-    view.shown_second = u32::MAX;
+
+    /// Le temps et la barre, à chaque nouvelle seconde.
+    fn show_position(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        let Some(stream) = ctx.player.stream() else { return };
+        let position = self.seeking.map_or(stream.position_ms(), |ms| ms as u32);
+        let duration = stream.duration_ms().max(1);
+        let second = position / MILLISECONDS;
+        if second == self.shown_second {
+            return;
+        }
+        self.shown_second = second;
+        self.progress.done = (position as u64 * progress_bar::WIDTH as u64 / duration as u64) as u16;
+        self.position.seconds = second;
+        dirty.add(self.progress.area());
+        dirty.add(self.position.area());
+    }
+
+
+    /// Clic ou double clic sur plus ou moins.
+    fn press(&mut self, ctx: &mut Context, action: Action, plus_key: bool, dirty: &mut Dirty) {
+        match action {
+            Action::ChangeTrack => controls::change_track(ctx, plus_key),
+            // Écran éteint, l'écran de volume serait invisible : la touche règle le volume
+            // directement, comme sur le firmware d'origine.
+            Action::ShowVolume | Action::StepVolume if !ctx.screen_on() => volume::step_blind(ctx, plus_key),
+            Action::ShowVolume | Action::StepVolume => {
+                volume::run(ctx, (action == Action::StepVolume).then_some(plus_key));
+                self.redraw(ctx, dirty);
+            }
+            Action::Seek => {}
+        }
+    }
 }
 
-/// Panneau de paroles autour de la ligne `line`. Sans ligne, seule la première est annoncée.
-fn draw_panel(ctx: &mut Context, line: Option<usize>) {
+/// Les trois lignes du panneau autour de `line`. Sans ligne, seule la première est annoncée.
+fn panel_lines(ctx: &mut Context, line: Option<usize>) -> [Label; 3] {
     let mut text_of = |index: Option<usize>| match index {
         Some(index) if index < ctx.player.lyric_count() => ctx.player.lyric_text(&mut ctx.drives, index),
         _ => Label::EMPTY,
     };
     let (previous, current) = (text_of(line.and_then(|l| l.checked_sub(1))), text_of(line));
-    let next = text_of(Some(line.map_or(0, |l| l + 1)));
-    lyrics_panel::draw(&mut ctx.pack, &previous, &current, &next);
+    [previous, current, text_of(Some(line.map_or(0, |l| l + 1)))]
 }
 
-/// Montre la ligne de paroles du moment : dans le panneau avec une pochette, sinon à la
-/// place du titre.
-fn show_lyric(ctx: &mut Context, view: &mut View) {
-    let line = ctx.player.lyric_line();
-    if line == view.lyric {
-        return;
-    }
-    view.lyric = line;
-    if view.panel {
-        return draw_panel(ctx, line);
-    }
-    let Some(line) = line else { return };
-    view.title = Marquee::new(colored(view.layout.title), ctx.player.lyric_text(&mut ctx.drives, line));
-    view.title.draw(&mut ctx.pack);
-}
-
-/// Met à jour le temps et la barre, à chaque nouvelle seconde.
-fn draw_position(ctx: &mut Context, view: &mut View) {
-    let Some(stream) = ctx.player.stream() else { return };
-    let position = view.seeking.map_or(stream.position_ms(), |ms| ms as u32);
-    let duration = stream.duration_ms().max(1);
-    let second = position / MILLISECONDS;
-    if second == view.shown_second {
-        return;
-    }
-    view.shown_second = second;
-    let done = (position as u64 * progress_bar::WIDTH as u64 / duration as u64) as u16;
-    progress_bar::draw(&mut ctx.pack, done);
-    time_label::draw(&mut ctx.pack, TIME_LEFT_X, TIME_Y, second);
-}
-
-/// Un pas d'avance ou de recul pendant un appui long. Au-delà de la fin, on passe au
-/// morceau suivant et l'appui continue dessus.
-fn seek_step(ctx: &mut Context, view: &mut View, forward: bool) {
-    let Some(stream) = ctx.player.stream() else { return };
-    let duration = stream.duration_ms() as i32;
-    let start = stream.position_ms() as i32;
-    let at = view.seeking.unwrap_or(start) + if forward { SEEK_STEP_MS } else { -SEEK_STEP_MS };
-    if at >= duration {
-        view.seeking = Some(0);
-        ctx.player.send(Command::Next);
-        ctx.player.send(Command::Hold(true));
-        return;
-    }
-    view.seeking = Some(at.max(0));
-}
-
-fn end_seek(ctx: &mut Context, view: &mut View) {
-    if let Some(position) = view.seeking.take() {
-        ctx.player.send(Command::Seek(position as u32));
-    }
-    ctx.player.send(Command::Hold(false));
-}
-
-fn change_track(ctx: &mut Context, plus_key: bool) {
-    if plus_key {
-        ctx.player.send(Command::Previous);
-    } else {
-        ctx.player.send(Command::Next);
-    }
-}
-
-/// Clic ou double clic sur plus ou moins.
-fn press(ctx: &mut Context, view: &mut View, action: Action, plus_key: bool) {
-    match action {
-        Action::ChangeTrack => change_track(ctx, plus_key),
-        // Écran éteint, l'écran de volume serait invisible : la touche règle le volume
-        // directement, comme sur le firmware d'origine.
-        Action::ShowVolume | Action::StepVolume if !ctx.screen_on() => volume::step_blind(ctx, plus_key),
-        Action::ShowVolume | Action::StepVolume => {
-            volume::run(ctx, (action == Action::StepVolume).then_some(plus_key));
-            draw_screen(ctx, view);
+impl Layers for PlayerScreen {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        visit(&self.backdrop);
+        visit(&self.edges);
+        visit(&self.counter);
+        visit(&self.status);
+        visit(&self.title);
+        if !self.panel {
+            visit(&self.artist);
+            visit(&self.album);
+            visit(&self.genre);
         }
-        Action::Seek => {}
+        // Le fond avec pochette porte déjà le disque, gardé si le morceau n'en a pas.
+        if !self.layout.cover {
+            visit(&self.reels);
+        }
+        if let Some(parts) = &self.stream {
+            if !self.panel {
+                visit(&parts.format);
+                visit(&parts.badge);
+            }
+            visit(&parts.duration);
+        }
+        if self.panel {
+            visit(&self.lyrics);
+        }
+        visit(&self.state);
+        visit(&self.cover);
+        visit(&self.progress);
+        visit(&self.position);
     }
 }
 
-fn key_mode(ctx: &Context) -> &'static [Action; 3] {
-    &KEY_MODES[ctx.settings.get(Choice::KeyMode).min(KEY_MODES.len() - 1)]
+impl Screen for PlayerScreen {
+    fn event(&mut self, ctx: &mut Context, event: Event, dirty: &mut Dirty) -> Nav {
+        if ctx.saver_due() {
+            clock_screen::run(ctx);
+            self.redraw(ctx, dirty);
+            return Nav::Stay;
+        }
+        if ctx.usb_plugged() {
+            usb::run(ctx);
+            if !ctx.player.is_active() {
+                self.exit = Some(Exit::Home);
+                return Nav::Close;
+            }
+            self.redraw(ctx, dirty);
+            return Nav::Stay;
+        }
+        // Retour maintenu dans un écran ouvert d'ici, réglages ou volume.
+        if ctx.take_go_home() {
+            self.exit = Some(Exit::Home);
+            return Nav::Close;
+        }
+        // Écran éteint, rien ne se dessine (voir `navigator`) ; au rallumage, l'écran repart
+        // du morceau en cours.
+        let on = ctx.screen_on();
+        if on && !self.was_on {
+            self.rebuild(ctx, dirty);
+        }
+        self.was_on = on;
+        // Morceau suivant ou précédent illisible : message sur l'écran de lecture assombri,
+        // avant de montrer celui qui a pu démarrer.
+        ctx.report_unreadable(|ctx| render_all(&*self, &mut ctx.pack));
+        if !ctx.player.is_active() {
+            self.exit = Some(Exit::List);
+            return Nav::Close;
+        }
+        if ctx.player.serial() != self.serial {
+            self.serial = ctx.player.serial();
+            self.rebuild(ctx, dirty);
+        }
+        if let Event::Gesture(gesture) = event {
+            match gesture {
+                Gesture::Click(Key::Play) => ctx.player.send(Command::TogglePause),
+                Gesture::Click(key @ (Key::Plus | Key::Minus)) => self.press(ctx, controls::action(ctx, Press::Click), key == Key::Plus, dirty),
+                Gesture::DoubleClick(key @ (Key::Plus | Key::Minus)) => self.press(ctx, controls::action(ctx, Press::Double), key == Key::Plus, dirty),
+                Gesture::Long(key @ (Key::Plus | Key::Minus)) => match controls::action(ctx, Press::Long) {
+                    Action::Seek => ctx.player.send(Command::Hold(true)),
+                    _ => controls::change_track(ctx, key == Key::Plus),
+                },
+                Gesture::Repeat(key @ (Key::Plus | Key::Minus)) if controls::action(ctx, Press::Long) == Action::Seek => controls::seek_step(ctx, &mut self.seeking, key == Key::Minus),
+                Gesture::LongEnd(Key::Plus | Key::Minus) => controls::end_seek(ctx, &mut self.seeking),
+                Gesture::Click(Key::Menu) => {
+                    menu::run(ctx, Text::MUSIC_SETTINGS, music_settings::ITEMS);
+                    ctx.absorb_keys();
+                    ctx.player.reload_extras(&mut ctx.drives, &ctx.settings);
+                    self.rebuild(ctx, dirty);
+                }
+                Gesture::Click(Key::Back) => {
+                    self.exit = Some(Exit::List);
+                    return Nav::Close;
+                }
+                Gesture::Long(Key::Back) => {
+                    self.exit = Some(Exit::Home);
+                    return Nav::Close;
+                }
+                _ => {}
+            }
+        }
+        if on {
+            self.animate(ctx, dirty);
+        }
+        Nav::Stay
+    }
 }
 
 /// Affiche la lecture en cours, jusqu'à ce qu'on quitte l'écran ou que la lecture cesse.
@@ -309,100 +430,7 @@ pub fn run(ctx: &mut Context) -> Exit {
     ctx.absorb_keys();
     // Un échec survenu hors de cet écran, pendant les menus, passe sans message.
     ctx.player.take_unreadable();
-    let mut serial = ctx.player.serial();
-    let mut view = View::new(ctx);
-    draw_screen(ctx, &mut view);
-    // Écran éteint, rien ne se dessine : ni temps, ni paroles, ni changement de morceau. Au
-    // rallumage, tout est redessiné d'un coup.
-    let mut was_on = ctx.screen_on();
-    loop {
-        if ctx.saver_due() {
-            clock_screen::run(ctx);
-            draw_screen(ctx, &mut view);
-        }
-        if ctx.usb_plugged() {
-            usb::run(ctx);
-            if !ctx.player.is_active() {
-                return Exit::Home;
-            }
-            draw_screen(ctx, &mut view);
-        }
-        // Retour maintenu dans un écran ouvert d'ici, réglages ou volume.
-        if ctx.take_go_home() {
-            return Exit::Home;
-        }
-        let gesture = ctx.gesture();
-        let on = ctx.screen_on();
-        if on && !was_on {
-            let seeking = view.seeking;
-            view = View::new(ctx);
-            view.seeking = seeking;
-            draw_screen(ctx, &mut view);
-        }
-        was_on = on;
-        // Morceau suivant ou précédent illisible : message sur l'écran de lecture assombri,
-        // avant de montrer celui qui a pu démarrer.
-        ctx.report_unreadable(|ctx| draw_screen(ctx, &mut view));
-        if !ctx.player.is_active() {
-            return Exit::List;
-        }
-        if ctx.player.serial() != serial {
-            serial = ctx.player.serial();
-            let seeking = view.seeking;
-            view = View::new(ctx);
-            view.seeking = seeking;
-            if on {
-                draw_screen(ctx, &mut view);
-            }
-        }
-        match gesture {
-            Some(Gesture::Click(Key::Play)) => {
-                ctx.player.send(Command::TogglePause);
-                if on {
-                    draw_state(ctx, view.layout.background);
-                }
-            }
-            Some(Gesture::Click(key @ (Key::Plus | Key::Minus))) => press(ctx, &mut view, key_mode(ctx)[ON_CLICK], key == Key::Plus),
-            Some(Gesture::DoubleClick(key @ (Key::Plus | Key::Minus))) => press(ctx, &mut view, key_mode(ctx)[ON_DOUBLE], key == Key::Plus),
-            Some(Gesture::Long(key @ (Key::Plus | Key::Minus))) => match key_mode(ctx)[ON_LONG] {
-                Action::Seek => ctx.player.send(Command::Hold(true)),
-                _ => change_track(ctx, key == Key::Plus),
-            },
-            Some(Gesture::Repeat(key @ (Key::Plus | Key::Minus))) if key_mode(ctx)[ON_LONG] == Action::Seek => {
-                seek_step(ctx, &mut view, key == Key::Minus);
-            }
-            Some(Gesture::LongEnd(Key::Plus | Key::Minus)) => end_seek(ctx, &mut view),
-            Some(Gesture::Click(Key::Menu)) => {
-                menu::run(ctx, Text::MUSIC_SETTINGS, music_settings::ITEMS);
-                ctx.absorb_keys();
-                ctx.player.reload_extras(&mut ctx.drives, &ctx.settings);
-                view = View::new(ctx);
-                draw_screen(ctx, &mut view);
-            }
-            Some(Gesture::Click(Key::Back)) => return Exit::List,
-            Some(Gesture::Long(Key::Back)) => return Exit::Home,
-            _ => {}
-        }
-        if on {
-            if view.layout.cover {
-                if let (false, Some((width, height))) = (view.cover_drawn, ctx.player.cover_size()) {
-                    cover_art::draw(&mut ctx.pack, width, height);
-                    view.cover_drawn = true;
-                }
-            } else if !ctx.player.is_paused() && view.seeking.is_none() {
-                view.reels.tick(&mut ctx.pack);
-            }
-            view.step_texts(&mut ctx.pack);
-        }
-        if ctx.player.is_paused() != view.paused {
-            view.paused = ctx.player.is_paused();
-            if on {
-                draw_state(ctx, view.layout.background);
-            }
-        }
-        if on {
-            show_lyric(ctx, &mut view);
-            draw_position(ctx, &mut view);
-        }
-    }
+    let mut screen = PlayerScreen::new(ctx);
+    navigator::run(ctx, &mut screen);
+    screen.exit.unwrap_or(Exit::List)
 }

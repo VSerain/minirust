@@ -24,3 +24,30 @@ pub fn draw(pack: &mut Pack, current: u32, total: u32) {
     pack.draw(Image::SmallSlash, x, Y);
     draw_number(pack, x + DIGIT_WIDTH, total);
 }
+
+/// « 12/345 » dans la barre d'état, pour le moteur de rendu.
+pub struct TrackCounter {
+    pub current: u32,
+    pub total: u32,
+    /// Hauteur des chiffres.
+    pub height: u16,
+}
+
+impl crate::ui::render::Component for TrackCounter {
+    fn area(&self) -> echo_sdk::display::Rect {
+        let digits = |mut value: u32| {
+            let mut count = 1;
+            while value >= 10 {
+                value /= 10;
+                count += 1;
+            }
+            count
+        };
+        let width = (digits(self.current) + 1 + digits(self.total) + 1) * DIGIT_WIDTH;
+        echo_sdk::display::Rect::new(X, Y, width, self.height)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw(pack, self.current, self.total);
+    }
+}

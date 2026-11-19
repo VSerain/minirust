@@ -287,7 +287,7 @@ impl MenuScreen {
             Mode::Submenu { item, cursor } => (item.label, item, Some(cursor)),
             Mode::Balance { item, .. } => (item.label, item, Some(0)),
         };
-        self.frame = ListFrame::new(ctx, ctx.text(title));
+        self.frame = ListFrame::new(ctx.text(title));
         let items = self.items;
         self.page.load(self.list.cursor, items.len(), |i| ctx.text(items[i].label));
         self.right = Right::of(ctx, item, cursor);
@@ -530,7 +530,7 @@ pub fn run(ctx: &mut Context, title: Text, items: &'static [Item]) {
     let mut screen = MenuScreen {
         title,
         items,
-        frame: ListFrame::new(ctx, Label::EMPTY),
+        frame: ListFrame::new(Label::EMPTY),
         list: ListView::new(Panel::Left, 0),
         page: PageLabels::new(),
         mode: Mode::Main,

@@ -6,6 +6,7 @@ use crate::engine::storage::settings::{Choice, MAX_VOLUME};
 use crate::resources::glyphs::ROWS;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Pack, Text};
+use crate::ui::components::status_bar::Edges;
 use crate::ui::components::{background, status_bar, text, volume_gauge};
 use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
@@ -62,22 +63,6 @@ impl Component for Backdrop {
     fn draw(&self, pack: &mut Pack) {
         background::draw(pack, Image::VolumeBackground);
         pack.draw_part(Image::ListBackground, 0, 0, SPEAKER_WIDTH, SPEAKER_HEIGHT);
-    }
-}
-
-/// Volume, casque, Bluetooth, carte et batterie, comme sur les autres écrans.
-struct Edges {
-    volume: u8,
-    playing: bool,
-}
-
-impl Component for Edges {
-    fn area(&self) -> Rect {
-        status_bar::BAR
-    }
-
-    fn draw(&self, pack: &mut Pack) {
-        status_bar::draw_edges(pack, self.volume, self.playing);
     }
 }
 
@@ -187,7 +172,7 @@ impl VolumeScreen {
         VolumeScreen {
             mode,
             backdrop: Backdrop,
-            edges: Edges { volume: ctx.settings.volume, playing: ctx.player.is_active() },
+            edges: Edges,
             title: Title { label: ctx.text(title) },
             reel: Reel { level: shown, size: size(ctx, Image::VolumeReel(0)) },
             label: SwappedLabel { shown: swapped, size: size(ctx, Image::VolumeLabel) },
@@ -210,7 +195,6 @@ impl VolumeScreen {
     /// Un pas de volume, depuis l'écran de lecture : la barre d'état suit.
     fn change(&mut self, ctx: &mut Context, plus_key: bool, dirty: &mut Dirty) {
         let volume = step(ctx, plus_key);
-        self.edges.volume = volume;
         dirty.add(status_bar::volume_area(&mut ctx.pack));
         self.show(volume, dirty);
         self.last_key = clock::now_ms();

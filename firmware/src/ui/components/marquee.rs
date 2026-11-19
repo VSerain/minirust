@@ -84,13 +84,6 @@ impl Marquee {
         self.first = if at_end { 0 } else { self.first + 1 };
         true
     }
-
-    /// Avance d'un pas, s'il y a de quoi.
-    pub fn step(&mut self, pack: &mut Pack) {
-        if self.advance() {
-            self.draw(pack);
-        }
-    }
 }
 
 impl crate::ui::render::Component for Marquee {

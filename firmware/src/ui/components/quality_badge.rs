@@ -20,9 +20,39 @@ fn badge(stream: &Stream) -> Option<Image> {
     }
 }
 
-/// `cover` : disposition avec pochette.
-pub fn draw(pack: &mut Pack, stream: &Stream, cover: bool) {
-    match badge(stream) {
+/// Badge DSD, HR ou SQ, pour le moteur de rendu. `cover` : disposition avec pochette.
+pub struct QualityBadge {
+    badge: Option<Image>,
+    cover: bool,
+    size: (u16, u16),
+}
+
+impl QualityBadge {
+    pub fn of(pack: &mut Pack, stream: &Stream, cover: bool) -> QualityBadge {
+        let badge = badge(stream);
+        let size = pack.size(badge.unwrap_or(Image::CoverBadgeBlank)).unwrap_or((0, 0));
+        QualityBadge { badge, cover, size }
+    }
+}
+
+impl crate::ui::render::Component for QualityBadge {
+    fn area(&self) -> echo_sdk::display::Rect {
+        let (x, y) = match (self.badge, self.cover) {
+            (Some(_), true) => (COVER_X, COVER_Y),
+            (Some(_), false) => (X, Y),
+            (None, true) => (COVER_BLANK_X, COVER_BLANK_Y),
+            (None, false) => return echo_sdk::display::Rect::default(),
+        };
+        echo_sdk::display::Rect::new(x, y, self.size.0, self.size.1)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw_badge(pack, self.badge, self.cover);
+    }
+}
+
+fn draw_badge(pack: &mut Pack, badge: Option<Image>, cover: bool) {
+    match badge {
         Some(image) if cover => pack.draw(image, COVER_X, COVER_Y),
         Some(image) => pack.draw(image, X, Y),
         // Le fond avec pochette porte un dessin à cet endroit, à recouvrir sans badge.

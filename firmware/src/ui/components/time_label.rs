@@ -17,3 +17,22 @@ pub fn draw(pack: &mut Pack, x: u16, y: u16, seconds: u32) {
     pack.draw(Image::SmallColon, x + pair + 2 * DIGIT_WIDTH, y);
     draw_pair(pack, x + 2 * pair, y, seconds % 60);
 }
+
+/// Un temps « 00:01:23 », pour le moteur de rendu.
+pub struct TimeLabel {
+    pub x: u16,
+    pub y: u16,
+    pub seconds: u32,
+    /// Hauteur des chiffres.
+    pub height: u16,
+}
+
+impl crate::ui::render::Component for TimeLabel {
+    fn area(&self) -> echo_sdk::display::Rect {
+        echo_sdk::display::Rect::new(self.x, self.y, 3 * (2 * DIGIT_WIDTH + COLON_WIDTH), self.height)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw(pack, self.x, self.y, self.seconds);
+    }
+}

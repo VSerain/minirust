@@ -12,14 +12,33 @@ const SHUFFLE_Y: u16 = 4;
 const EQ_X: u16 = 240;
 const EQ_Y: u16 = 3;
 
-pub fn draw(pack: &mut Pack, settings: &Settings) {
-    pack.draw(Image::FilterName(settings.get(Choice::Filter) as u8), FILTER_X, FILTER_Y);
-    let (image, y) = match playlist::mode(settings) {
-        Mode::RepeatAll => (Image::RepeatAllIcon, REPEAT_Y),
-        Mode::RepeatOne => (Image::RepeatOneIcon, REPEAT_Y),
-        Mode::Sequential => (Image::SequentialIcon, REPEAT_Y),
-        Mode::Shuffle => (Image::ShuffleIcon, SHUFFLE_Y),
-    };
-    pack.draw(image, REPEAT_X, y);
-    pack.draw(Image::EqBadge(settings.get(Choice::Equalizer) as u8), EQ_X, EQ_Y);
+/// Filtre, mode de lecture et égaliseur, dans la barre d'état de l'écran de lecture.
+pub struct PlayerStatus {
+    filter: u8,
+    repeat: (Image, u16),
+    equalizer: u8,
+}
+
+impl PlayerStatus {
+    pub fn of(settings: &Settings) -> PlayerStatus {
+        let repeat = match playlist::mode(settings) {
+            Mode::RepeatAll => (Image::RepeatAllIcon, REPEAT_Y),
+            Mode::RepeatOne => (Image::RepeatOneIcon, REPEAT_Y),
+            Mode::Sequential => (Image::SequentialIcon, REPEAT_Y),
+            Mode::Shuffle => (Image::ShuffleIcon, SHUFFLE_Y),
+        };
+        PlayerStatus { filter: settings.get(Choice::Filter) as u8, repeat, equalizer: settings.get(Choice::Equalizer) as u8 }
+    }
+}
+
+impl crate::ui::render::Component for PlayerStatus {
+    fn area(&self) -> echo_sdk::display::Rect {
+        echo_sdk::display::Rect::new(FILTER_X, 0, crate::ui::components::status_bar::BAR.right() - FILTER_X, crate::ui::components::status_bar::BAR.height)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        pack.draw(Image::FilterName(self.filter), FILTER_X, FILTER_Y);
+        pack.draw(self.repeat.0, REPEAT_X, self.repeat.1);
+        pack.draw(Image::EqBadge(self.equalizer), EQ_X, EQ_Y);
+    }
 }

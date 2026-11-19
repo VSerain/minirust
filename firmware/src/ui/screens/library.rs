@@ -346,9 +346,7 @@ impl Layers for LibraryFrame {
 }
 
 impl playlist::Frame for LibraryFrame {
-    fn refresh(&mut self, ctx: &Context) {
-        self.frame.refresh(ctx);
-    }
+    fn refresh(&mut self, _ctx: &Context) {}
 }
 
 /// Un niveau ouvert dans le panneau droit.
@@ -382,7 +380,7 @@ impl LibraryScreen {
         sections.load(0, SECTIONS.len(), |i| ctx.text(SECTIONS[i].1));
         LibraryScreen {
             header: Header::load(),
-            frame: LibraryFrame { frame: ListFrame::new(ctx, Label::EMPTY), left: ListView::new(Panel::Left, 0), sections },
+            frame: LibraryFrame { frame: ListFrame::new(Label::EMPTY), left: ListView::new(Panel::Left, 0), sections },
             levels: [None; MAX_LEVELS],
             depth: 0,
             right: RightRows { first: 0, lines: [Line::EMPTY; VISIBLE_ROWS], count: 0, cursor: None },
@@ -426,7 +424,7 @@ impl LibraryScreen {
     /// Titre, panneaux : tout est à redessiner.
     fn show(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
         let title = self.level().map_or(Text::LIBRARY, |level| level.title);
-        self.frame.frame = ListFrame::new(ctx, ctx.text(title));
+        self.frame.frame = ListFrame::new(ctx.text(title));
         self.load_right(ctx);
         dirty.add(Rect::SCREEN);
     }
@@ -441,7 +439,7 @@ impl LibraryScreen {
             // L'origine montre la rubrique, panneau droit vide, sous le message.
             let saved = self.right.cursor;
             let title_label = ctx.text(title);
-            let previous = core::mem::replace(&mut self.frame.frame, ListFrame::new(ctx, title_label));
+            let previous = core::mem::replace(&mut self.frame.frame, ListFrame::new(title_label));
             self.right.cursor = None;
             ctx.message_over(NO_MUSIC, NO_MUSIC_MS, |ctx| render_all(&*self, &mut ctx.pack));
             self.frame.frame = previous;
@@ -502,7 +500,6 @@ impl LibraryScreen {
             self.home = true;
             return Nav::Close;
         }
-        self.frame.frame.refresh(ctx);
         self.show(ctx, dirty);
         Nav::Stay
     }

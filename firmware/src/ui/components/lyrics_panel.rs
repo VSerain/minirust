@@ -53,3 +53,20 @@ pub fn draw(pack: &mut Pack, previous: &Label, current: &Label, next: &Label) {
     let last = draw_wrapped(current, CURRENT_Y, theme::palette().player_text, 4);
     draw_wrapped(next, last + NEXT_STEP, DIMMED, 2);
 }
+
+/// Le panneau de paroles, à droite de la pochette : la ligne d'avant, celle du moment, la
+/// suivante.
+pub struct LyricsPanel {
+    pub lines: [Label; 3],
+    pub size: (u16, u16),
+}
+
+impl crate::ui::render::Component for LyricsPanel {
+    fn area(&self) -> echo_sdk::display::Rect {
+        echo_sdk::display::Rect::new(PANEL_X, PANEL_Y, self.size.0, self.size.1)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw(pack, &self.lines[0], &self.lines[1], &self.lines[2]);
+    }
+}

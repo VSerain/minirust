@@ -53,7 +53,7 @@ pub struct DrivesFrame {
 impl DrivesFrame {
     pub fn new(ctx: &mut Context, title: Text, selected: Drive) -> DrivesFrame {
         let mut frame = DrivesFrame {
-            frame: ListFrame::new(ctx, ctx.text(title)),
+            frame: ListFrame::new(ctx.text(title)),
             list: ListView::new(Panel::Left, DRIVES.iter().position(|(d, _)| *d == selected).unwrap_or(0)),
             names: DRIVES.map(|(_, name)| ctx.text(name)),
             count: 1,
@@ -62,9 +62,8 @@ impl DrivesFrame {
         frame
     }
 
-    /// Reprend ce qui a pu changer pendant un autre écran : volume, lecture, carte.
+    /// Reprend ce qui a pu changer pendant un autre écran : la carte.
     pub fn refresh(&mut self, ctx: &Context) {
-        self.frame.refresh(ctx);
         self.count = if ctx.drives.card_inserted() { DRIVES.len() } else { 1 };
     }
 }

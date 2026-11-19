@@ -18,3 +18,25 @@ pub fn draw(pack: &mut Pack, width: usize, height: usize) {
         }
     }
 }
+
+/// La pochette, une fois décodée (`size`), pour le moteur de rendu.
+pub struct CoverArt {
+    pub size: Option<(usize, usize)>,
+    /// Taille de l'image qui efface le disque : une ligne de plus que le carré.
+    pub blank: (u16, u16),
+}
+
+impl crate::ui::render::Component for CoverArt {
+    fn area(&self) -> display::Rect {
+        if self.size.is_none() {
+            return display::Rect::default();
+        }
+        display::Rect::new(X, Y, BOX, BOX).union(display::Rect::new(X, Y, self.blank.0, self.blank.1))
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        if let Some((width, height)) = self.size {
+            draw(pack, width, height);
+        }
+    }
+}

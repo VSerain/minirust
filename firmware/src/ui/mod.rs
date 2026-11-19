@@ -10,6 +10,7 @@ pub mod components;
 #[cfg(feature = "etapes")]
 pub mod console;
 pub mod context;
+pub mod controls;
 pub mod gestures;
 pub mod navigator;
 pub mod render;

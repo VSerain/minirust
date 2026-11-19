@@ -71,11 +71,25 @@ pub fn draw(pack: &mut Pack, volume: u8, title: &[u16], playing: bool) {
     text::draw_centered(TITLE_X, TITLE_WIDTH, TITLE_Y, title, theme::palette().accent);
 }
 
+/// Volume et lecture en cours, publiés par le navigateur à chaque tour : la barre d'état les
+/// lit en se dessinant, comme la batterie, le Bluetooth et la carte. Gardés dans chaque
+/// écran, ils restaient ceux de son ouverture : un volume réglé écran éteint ne se voyait pas
+/// au rallumage.
+static VOLUME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+static PLAYING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn publish(volume: u8, playing: bool) {
+    VOLUME.store(volume, core::sync::atomic::Ordering::Relaxed);
+    PLAYING.store(playing, core::sync::atomic::Ordering::Relaxed);
+}
+
+fn published() -> (u8, bool) {
+    (VOLUME.load(core::sync::atomic::Ordering::Relaxed), PLAYING.load(core::sync::atomic::Ordering::Relaxed))
+}
+
 /// La barre d'état complète, pour le moteur de rendu.
 pub struct StatusBar {
-    pub volume: u8,
     pub title: crate::resources::texts::Label,
-    pub playing: bool,
 }
 
 impl crate::ui::render::Component for StatusBar {
@@ -84,6 +98,22 @@ impl crate::ui::render::Component for StatusBar {
     }
 
     fn draw(&self, pack: &mut Pack) {
-        draw(pack, self.volume, self.title.as_slice(), self.playing);
+        let (volume, playing) = published();
+        draw(pack, volume, self.title.as_slice(), playing);
+    }
+}
+
+/// Volume, casque, Bluetooth, carte et batterie, sans titre : les écrans de volume et de
+/// lecture.
+pub struct Edges;
+
+impl crate::ui::render::Component for Edges {
+    fn area(&self) -> Rect {
+        BAR
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        let (volume, playing) = published();
+        draw_edges(pack, volume, playing);
     }
 }

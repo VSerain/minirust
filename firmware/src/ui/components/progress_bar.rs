@@ -24,3 +24,22 @@ pub fn draw(pack: &mut Pack, done: u16) {
     }
     pack.draw(Image::ProgressKnob, X + done, KNOB_Y);
 }
+
+/// La barre de progression, pour le moteur de rendu. `done` va de 0 à `WIDTH`.
+pub struct ProgressBar {
+    pub done: u16,
+    /// Taille du bouton.
+    pub knob: (u16, u16),
+}
+
+impl crate::ui::render::Component for ProgressBar {
+    fn area(&self) -> display::Rect {
+        let right = (ZONE_X + ZONE_WIDTH).max(X + WIDTH + self.knob.0);
+        let bottom = (ZONE_Y + ZONE_HEIGHT).max(KNOB_Y + self.knob.1);
+        display::Rect::new(ZONE_X, ZONE_Y, right - ZONE_X, bottom - ZONE_Y)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw(pack, self.done);
+    }
+}

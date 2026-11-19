@@ -91,7 +91,7 @@ pub fn run(ctx: &mut Context) -> bool {
     // Chaque ouverture repart de la première bande.
     let mut screen = EqScreen {
         backdrop: Backdrop(Image::EqBackground),
-        status: StatusBar { volume: ctx.settings.volume, title: ctx.text(TITLE), playing: ctx.player.is_active() },
+        status: StatusBar { title: ctx.text(TITLE) },
         bands: core::array::from_fn(|index| Band { index, db: values[index], chosen: index == 0, column, knob }),
         selected: 0,
         saved: false,

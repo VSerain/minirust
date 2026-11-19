@@ -79,6 +79,8 @@ pub struct Context {
     pending_gesture: Option<Gesture>,
     /// L'écran en cours passe par le moteur de rendu : il sait se redessiner, donc se capturer.
     renderable: bool,
+    /// Avance rapide à l'aveugle, écran éteint (voir `pocket`).
+    pocket_seek: Option<i32>,
     /// Version `etapes` : capture d'écran demandée par la console, à faire par l'écran.
     capture_request: bool,
 }
@@ -127,6 +129,7 @@ impl Context {
             exec: Exec::new(),
             pending_gesture: None,
             renderable: false,
+            pocket_seek: None,
             capture_request: false,
             screen_on: true,
             last_input: now,
@@ -461,6 +464,38 @@ impl Context {
         power::off();
     }
 
+    /// Écran éteint : Plus et Moins font ce que l'écran de lecture en ferait (volume sans
+    /// ouvrir d'écran, morceau suivant ou précédent, avance rapide), Lecture met en pause.
+    /// Menu et Retour ne font rien : on ne navigue pas à l'aveugle.
+    fn pocket(&mut self, gesture: Gesture) {
+        use crate::ui::controls::{self, Action, Press};
+        let (press, key) = match gesture {
+            Gesture::Click(Key::Play) => return self.player.send(Command::TogglePause),
+            Gesture::Click(key @ (Key::Plus | Key::Minus)) => (Press::Click, key),
+            Gesture::DoubleClick(key @ (Key::Plus | Key::Minus)) => (Press::Double, key),
+            Gesture::Long(key @ (Key::Plus | Key::Minus)) => (Press::Long, key),
+            Gesture::Repeat(key @ (Key::Plus | Key::Minus)) if controls::action(self, Press::Long) == Action::Seek => {
+                let mut seeking = self.pocket_seek;
+                controls::seek_step(self, &mut seeking, key == Key::Minus);
+                self.pocket_seek = seeking;
+                return;
+            }
+            Gesture::LongEnd(Key::Plus | Key::Minus) if controls::action(self, Press::Long) == Action::Seek => {
+                let mut seeking = self.pocket_seek;
+                controls::end_seek(self, &mut seeking);
+                self.pocket_seek = seeking;
+                return;
+            }
+            _ => return,
+        };
+        let plus_key = key == Key::Plus;
+        match controls::action(self, press) {
+            Action::ShowVolume | Action::StepVolume => crate::ui::screens::volume::step_blind(self, plus_key),
+            Action::ChangeTrack => controls::change_track(self, plus_key),
+            Action::Seek => self.player.send(Command::Hold(true)),
+        }
+    }
+
     /// Prochain geste. Le bouton marche est traité ici, pour tous les écrans : un clic
     /// éteint ou rallume l'écran, un appui long éteint le lecteur.
     pub fn gesture(&mut self) -> Option<Gesture> {
@@ -480,7 +515,12 @@ impl Context {
                 None
             }
             Gesture::Down(Key::Power) | Gesture::LongEnd(Key::Power) | Gesture::Repeat(Key::Power) => None,
-            // Écran éteint, les touches agissent quand même : seul le bouton marche le rallume.
+            // Écran éteint, aucun écran ne reçoit les touches : elles pilotent la musique,
+            // quel que soit l'écran d'avant. Seul le bouton marche rallume.
+            _ if !self.screen_on => {
+                self.pocket(gesture);
+                None
+            }
             _ => Some(gesture),
         }
     }

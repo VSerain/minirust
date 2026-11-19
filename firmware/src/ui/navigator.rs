@@ -3,9 +3,11 @@
 //!
 //! Un écran (`Screen`) ne boucle plus lui-même : il donne ses composants et réagit aux
 //! événements ; `run` rend ce qui a changé, sert la capture d'écran (version `etapes`), lit
-//! les gestes et les lui transmet, jusqu'à ce qu'il demande à fermer. Les écrans pas encore
+//! les gestes et les lui transmet, jusqu'à ce qu'il demande à fermer. Écran éteint, rien ne
+//! se dessine. Les écrans pas encore
 //! portés appellent `run` comme ils appelaient l'ancien `run` de l'écran : les deux mondes
 //! cohabitent jusqu'à ce que tout soit porté.
+use crate::ui::components::status_bar;
 use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
 use crate::ui::render::{render, Dirty, Layers};
@@ -58,8 +60,19 @@ impl Layers for View<'_> {
 pub fn run(ctx: &mut Context, screen: &mut dyn Screen) {
     let outer = ctx.set_renderable(true);
     let mut dirty = Dirty::all();
+    let mut was_on = ctx.screen_on();
     loop {
-        render(&View(screen), &mut dirty, &mut ctx.pack);
+        // Écran éteint, aucun écran ne dessine : les zones à refaire s'accumulent, et au
+        // rallumage tout est redessiné d'un coup (ce qui a changé entre-temps compris).
+        let on = ctx.screen_on();
+        if on && !was_on {
+            dirty = Dirty::all();
+        }
+        was_on = on;
+        status_bar::publish(ctx.settings.volume, ctx.player.is_active());
+        if on {
+            render(&View(screen), &mut dirty, &mut ctx.pack);
+        }
         #[cfg(feature = "etapes")]
         if ctx.take_capture_request() {
             crate::ui::render::capture(&View(screen), &mut ctx.pack);

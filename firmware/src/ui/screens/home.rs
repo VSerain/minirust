@@ -56,7 +56,7 @@ impl HomeScreen {
         let tab = TABS[index];
         self.index = index;
         self.backdrop = Backdrop(tab.image());
-        self.status = StatusBar { volume: ctx.settings.volume, title: ctx.text(tab.title()), playing: ctx.player.is_active() };
+        self.status = StatusBar { title: ctx.text(tab.title()) };
         dirty.add(Rect::SCREEN);
     }
 }
@@ -110,7 +110,7 @@ impl Screen for HomeScreen {
 /// Affiche l'accueil sur l'onglet `start`, et renvoie celui choisi avec Lecture.
 pub fn run(ctx: &mut Context, start: Tab) -> Tab {
     let index = TABS.iter().position(|t| *t == start).unwrap_or(0);
-    let mut screen = HomeScreen { index, backdrop: Backdrop(start.image()), status: StatusBar { volume: 0, title: Label::EMPTY, playing: false }, chosen: None };
+    let mut screen = HomeScreen { index, backdrop: Backdrop(start.image()), status: StatusBar { title: Label::EMPTY }, chosen: None };
     screen.show(ctx, index, &mut Dirty::new());
     navigator::run(ctx, &mut screen);
     screen.chosen.unwrap_or(start)

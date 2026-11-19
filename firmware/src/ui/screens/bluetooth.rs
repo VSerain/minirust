@@ -72,7 +72,7 @@ impl BluetoothScreen {
     fn new(ctx: &mut Context, mode: Mode, title: Text) -> BluetoothScreen {
         BluetoothScreen {
             mode,
-            frame: ListFrame::new(ctx, ctx.text(title)),
+            frame: ListFrame::new(ctx.text(title)),
             list: ListView::new(Panel::Left, 0),
             names: [Label::EMPTY; MAX_DEVICES],
             count: 0,
@@ -85,7 +85,7 @@ impl BluetoothScreen {
 
     /// Tout est à redessiner : comme l'origine, la barre d'état et la liste sont reprises.
     fn redraw(&mut self, ctx: &mut Context, title: Text, dirty: &mut Dirty) {
-        self.frame = ListFrame::new(ctx, ctx.text(title));
+        self.frame = ListFrame::new(ctx.text(title));
         self.name = (self.mode == Mode::Search && self.list.cursor < self.count)
             .then(|| Marquee::new(list::text_zone(Panel::Left, self.list.cursor, NAME_OFFSET, NAME_WIDTH), self.names[self.list.cursor]));
         dirty.add(Rect::SCREEN);
