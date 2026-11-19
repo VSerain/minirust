@@ -7,6 +7,7 @@
 //! se dessine. Les écrans pas encore
 //! portés appellent `run` comme ils appelaient l'ancien `run` de l'écran : les deux mondes
 //! cohabitent jusqu'à ce que tout soit porté.
+use crate::engine::events::{self, Notice};
 use crate::ui::components::status_bar;
 use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
@@ -22,6 +23,8 @@ pub enum Event {
     Key(Key),
     /// Un passage de la boucle sans rien de nouveau : pour les écrans qui suivent l'heure.
     Idle,
+    /// Un événement du moteur (morceau changé, pochette prête…).
+    Notice(Notice),
 }
 
 /// Ce que l'écran demande après un événement.
@@ -82,6 +85,17 @@ pub fn run(ctx: &mut Context, screen: &mut dyn Screen) {
             Input::Keys => ctx.key().map_or(Event::Idle, Event::Key),
         };
         if screen.event(ctx, event, &mut dirty) == Nav::Close {
+            break;
+        }
+        // Les événements du moteur arrivés pendant ce tour.
+        let mut close = false;
+        while let Some(notice) = events::take() {
+            if screen.event(ctx, Event::Notice(notice), &mut dirty) == Nav::Close {
+                close = true;
+                break;
+            }
+        }
+        if close {
             break;
         }
     }

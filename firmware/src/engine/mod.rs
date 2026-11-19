@@ -13,6 +13,7 @@ pub mod bluetooth;
 pub mod codecs;
 pub mod cover;
 pub mod effects;
+pub mod events;
 pub mod library;
 pub mod lyrics;
 pub mod playback;

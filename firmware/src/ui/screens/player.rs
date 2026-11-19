@@ -7,6 +7,7 @@
 //! liste, ou à l'accueil en appui long.
 use super::clock as clock_screen;
 use super::{menu, music_settings, usb, volume};
+use crate::engine::events::Notice;
 use crate::engine::playback::player::Command;
 use crate::engine::storage::settings::Choice;
 use crate::resources::glyphs::Font;
@@ -188,6 +189,7 @@ impl PlayerScreen {
     /// Repart du morceau en cours : disposition, tags, bobines, et tout à redessiner. La
     /// position d'un appui long en cours est gardée.
     fn rebuild(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        self.serial = ctx.player.serial();
         let tags = *ctx.player.tags();
         let layout = if ctx.settings.get(Choice::CoverArt) == COVER_ON { &COVER_LAYOUT } else { &REELS_LAYOUT };
         self.layout = layout;
@@ -203,7 +205,16 @@ impl PlayerScreen {
         self.redraw(ctx, dirty);
     }
 
-    /// Tout est à redessiner, dans l'état où l'écran en est (au retour d'un autre écran).
+    /// Retour d'un autre écran : c'est lui qui a reçu les événements. Si le morceau a changé
+    /// entre-temps, l'écran repart du nouveau ; sinon tout est redessiné tel quel.
+    fn resync(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        if ctx.player.serial() != self.serial {
+            return self.rebuild(ctx, dirty);
+        }
+        self.redraw(ctx, dirty);
+    }
+
+    /// Tout est à redessiner, dans l'état où l'écran en est.
     fn redraw(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
         let (current, total) = ctx.player.counter();
         self.counter.current = current;
@@ -225,15 +236,11 @@ impl PlayerScreen {
         dirty.add(Rect::SCREEN);
     }
 
-    /// Ce qui bouge, à chaque passage : pochette arrivée, textes qui défilent, pause, paroles,
-    /// temps. Les bobines se dessinent elles-mêmes, d'une image à la suivante.
+    /// Ce qui bouge avec le temps : textes qui défilent, paroles, temps. Les bobines se
+    /// dessinent elles-mêmes, d'une image à la suivante. Pochette, pause et changement de
+    /// morceau arrivent par événement (`notice`).
     fn animate(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
-        if self.layout.cover {
-            if let (None, Some(size)) = (self.cover.size, ctx.player.cover_size()) {
-                self.cover.size = Some(size);
-                dirty.add(self.cover.area());
-            }
-        } else if !ctx.player.is_paused() && self.seeking.is_none() {
+        if !self.layout.cover && !ctx.player.is_paused() && self.seeking.is_none() {
             self.reels.reels.tick(&mut ctx.pack);
         }
         let now = clock::now_ms();
@@ -248,10 +255,6 @@ impl PlayerScreen {
                     dirty.add(text.area());
                 }
             }
-        }
-        if ctx.player.is_paused() != self.state.paused {
-            self.state.paused = ctx.player.is_paused();
-            dirty.add(self.state.area());
         }
         self.show_lyric(ctx, dirty);
         self.show_position(ctx, dirty);
@@ -301,7 +304,7 @@ impl PlayerScreen {
             Action::ShowVolume | Action::StepVolume if !ctx.screen_on() => volume::step_blind(ctx, plus_key),
             Action::ShowVolume | Action::StepVolume => {
                 volume::run(ctx, (action == Action::StepVolume).then_some(plus_key));
-                self.redraw(ctx, dirty);
+                self.resync(ctx, dirty);
             }
             Action::Seek => {}
         }
@@ -355,7 +358,7 @@ impl Screen for PlayerScreen {
     fn event(&mut self, ctx: &mut Context, event: Event, dirty: &mut Dirty) -> Nav {
         if ctx.saver_due() {
             clock_screen::run(ctx);
-            self.redraw(ctx, dirty);
+            self.resync(ctx, dirty);
             return Nav::Stay;
         }
         if ctx.usb_plugged() {
@@ -364,7 +367,7 @@ impl Screen for PlayerScreen {
                 self.exit = Some(Exit::Home);
                 return Nav::Close;
             }
-            self.redraw(ctx, dirty);
+            self.resync(ctx, dirty);
             return Nav::Stay;
         }
         // Retour maintenu dans un écran ouvert d'ici, réglages ou volume.
@@ -386,9 +389,22 @@ impl Screen for PlayerScreen {
             self.exit = Some(Exit::List);
             return Nav::Close;
         }
-        if ctx.player.serial() != self.serial {
-            self.serial = ctx.player.serial();
-            self.rebuild(ctx, dirty);
+        if let Event::Notice(notice) = event {
+            match notice {
+                // Publié au lancement du morceau, il peut arriver après l'ouverture de cet écran,
+                // qui montre déjà ce morceau.
+                Notice::TrackChanged if ctx.player.serial() != self.serial => self.rebuild(ctx, dirty),
+                Notice::CoverReady if self.layout.cover => {
+                    self.cover.size = ctx.player.cover_size();
+                    dirty.add(self.cover.area());
+                }
+                Notice::PauseChanged => {
+                    self.state.paused = ctx.player.is_paused();
+                    dirty.add(self.state.area());
+                }
+                _ => {}
+            }
+            return Nav::Stay;
         }
         if let Event::Gesture(gesture) = event {
             match gesture {

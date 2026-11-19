@@ -29,6 +29,7 @@ pub fn force_slow_playback(slow: bool, playing: bool) {
 const PUMP_BUDGET_MS: u32 = 8;
 /// Temps d'un tour quand une pochette est en cours : le son passe d'abord, elle prend le reste.
 const COVER_TICK_MS: u32 = 12;
+use crate::engine::events::{self, Notice};
 use super::feeder;
 use echo_sdk::clock;
 use super::output;
@@ -273,6 +274,7 @@ impl Player {
             let opened = drives.volume(track.drive).map_or(false, |volume| self.open(volume, settings));
             if opened {
                 self.serial = self.serial.wrapping_add(1);
+                events::post(Notice::TrackChanged);
                 settings.last_track = Some(LastTrack {
                     drive: track.drive,
                     folder: track.folder,
@@ -350,6 +352,7 @@ impl Player {
         if done {
             self.cover_size = Some(decoder.size());
             self.cover = None;
+            events::post(Notice::CoverReady);
         }
         !done
     }
@@ -365,7 +368,10 @@ impl Player {
 
     fn apply(&mut self, command: Command, drives: &mut Drives, settings: &mut Settings) {
         match command {
-            Command::TogglePause => self.paused = !self.paused,
+            Command::TogglePause => {
+                self.paused = !self.paused;
+                events::post(Notice::PauseChanged);
+            }
             Command::Next => self.next(drives, settings),
             Command::Previous => self.previous(drives, settings),
             Command::Hold(held) => self.held = held,
@@ -409,6 +415,7 @@ impl Player {
     pub fn stop(&mut self) {
         self.close();
         self.serial = self.serial.wrapping_add(1);
+        events::post(Notice::Stopped);
         set_speed(false);
     }
 
