@@ -14,12 +14,12 @@ use crate::engine::tags::Tags;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Text};
 use crate::resources::Pack;
-use crate::ui::components::list::{self, ListLayer, ListView, PageLabels, Panel, RowState, Rows};
+use crate::ui::components::list::{self, ListLayer, ListView, PageLabels, Panel, Rows};
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
 use echo_sdk::display::Rect;
-use crate::ui::theme::{self, VISIBLE_ROWS};
+use crate::ui::theme;
 use echo_sdk::keys::Key;
 
 /// Morceaux gardés d'une liste : au-delà, ils sont ignorés.
@@ -63,82 +63,11 @@ fn title(ctx: &mut Context, track: TrackRef) -> Label {
     }
 }
 
-/// Panneau droit : « Aléatoire », puis un titre par ligne.
-fn draw_rows(ctx: &mut Context, count: usize, cursor: usize) {
-    let first = list::page_start(cursor);
-    for index in first..first + VISIBLE_ROWS {
-        draw_row(ctx, count, index, index == cursor);
-    }
-}
-
-/// La ligne `index` de la liste, dans sa page.
-fn draw_row(ctx: &mut Context, count: usize, index: usize, selected: bool) {
-    let row = index - list::page_start(index);
-    list::draw_empty(&mut ctx.pack, Panel::Right, row, if selected { RowState::Selected } else { RowState::Normal });
-    let label = match index {
-        0 => ctx.text(SHUFFLE),
-        _ if index <= count => title(ctx, tracks()[index - 1]),
-        _ => return,
-    };
-    list::draw_image_at(&mut ctx.pack, Panel::Right, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
-    list::append(Panel::Right, row, LABEL_OFFSET, label.as_slice(), theme::row_text(selected), LABEL_WIDTH);
-}
-
 /// Mélange les morceaux chargés, pour « Aléatoire ».
 fn shuffle(count: usize) {
     for last in (1..count).rev() {
         let other = random() as usize % (last + 1);
         tracks().swap(last, other);
-    }
-}
-
-/// Ouvre la liste `place`. `frame` dessine l'écran autour du panneau droit. Renvoie vrai
-/// s'il faut remonter à l'accueil.
-pub fn run(ctx: &mut Context, place: TrackRef, frame: impl Fn(&mut Context)) -> bool {
-    let mut count = load(ctx, place);
-    let mut cursor = 0;
-    let rows = count + 1;
-    frame(ctx);
-    // Ligne choisie à l'écran ; `None` : le panneau entier est à redessiner.
-    let mut shown: Option<usize> = None;
-    loop {
-        match shown {
-            Some(previous) if list::same_page(previous, cursor) => {
-                if previous != cursor {
-                    draw_row(ctx, count, previous, false);
-                    draw_row(ctx, count, cursor, true);
-                }
-            }
-            _ => draw_rows(ctx, count, cursor),
-        }
-        shown = Some(cursor);
-        match ctx.wait_key() {
-            Key::Minus => cursor = (cursor + 1) % rows,
-            Key::Plus => cursor = (cursor + rows - 1) % rows,
-            Key::Back => return false,
-            Key::Play if count > 0 => {
-                let start = if cursor == 0 {
-                    shuffle(count);
-                    0
-                } else {
-                    cursor - 1
-                };
-                let origin = Origin::Playlist { folder: place.folder, offset: place.offset };
-                ctx.player.play(&mut ctx.drives, &mut ctx.settings, tracks()[..count].iter().copied(), origin, start);
-                ctx.report_unreadable(|ctx| {
-                    frame(ctx);
-                    draw_rows(ctx, count, cursor);
-                });
-                if ctx.player.is_active() && matches!(player::run(ctx), Exit::Home) {
-                    return true;
-                }
-                // Après « Aléatoire », la liste reprend son ordre.
-                count = load(ctx, place);
-                frame(ctx);
-                shown = None;
-            }
-            _ => {}
-        }
     }
 }
 

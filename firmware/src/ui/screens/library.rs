@@ -3,6 +3,9 @@
 //! Comme sur le firmware d'origine, le panneau droit montre le contenu de la rubrique
 //! dès qu'elle est sous le curseur. Lecture y entre, et chaque niveau s'ouvre de la même
 //! façon : artistes, puis « tout jouer » et ses albums, puis les morceaux.
+//!
+//! Portée sur le moteur de rendu : les niveaux ouverts forment une pile dans un seul écran,
+//! et les lignes de la page affichée sont lues d'avance.
 use super::playlist;
 use super::player::{self, Exit};
 use crate::engine::library::database::{self, Group, Header, Order, Playlist, Track};
@@ -10,13 +13,16 @@ use crate::engine::library::scan;
 use crate::engine::storage::settings::Origin;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Pack, Text};
-use crate::ui::components::list::{self, Panel, RowState};
-use crate::ui::components::marquee::{self, Marquee};
+use crate::ui::components::list::{self, ListFrame, ListLayer, ListView, PageLabels, Panel, RowState};
+use crate::ui::components::marquee::Scrolling;
 use super::drive_select;
 use crate::ui::components::{background, text};
 use crate::ui::context::Context;
+use crate::ui::navigator::{self, Event, Input, Nav, Screen};
+use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme::{self, VISIBLE_ROWS};
-use echo_sdk::{clock, display};
+use echo_sdk::display::{self, Rect};
+use echo_sdk::clock;
 use echo_sdk::keys::Key;
 
 const ICON_LEFT: u16 = 0;
@@ -184,66 +190,6 @@ fn section_rows(section: Section, header: &Header) -> Rows {
     }
 }
 
-fn draw_left(ctx: &mut Context, cursor: usize) {
-    let first = list::page_start(cursor);
-    for (row, index) in (first..SECTIONS.len().min(first + VISIBLE_ROWS)).enumerate() {
-        let state = if index == cursor { RowState::Selected } else { RowState::Normal };
-        let (_, label, icon) = SECTIONS[index];
-        list::draw_empty(&mut ctx.pack, Panel::Left, row, state);
-        list::draw_image(&mut ctx.pack, Panel::Left, row, ICON_LEFT, icon);
-        let label = ctx.text(label);
-        list::append(Panel::Left, row, LABEL_LEFT, label.as_slice(), theme::row_text(index == cursor), LABEL_LEFT_WIDTH);
-    }
-}
-
-/// Dessine le panneau droit. `cursor` est `None` tant qu'on n'y est pas entré.
-fn draw_right(ctx: &mut Context, header: &Header, rows: &Rows, cursor: Option<usize>) {
-    let first = list::page_start(cursor.unwrap_or(0));
-    for row in 0..VISIBLE_ROWS {
-        draw_right_row(ctx, header, rows, first + row, cursor == Some(first + row));
-    }
-}
-
-/// Une ligne du panneau droit, la ligne `index` de la liste.
-fn draw_right_row(ctx: &mut Context, header: &Header, rows: &Rows, index: usize, selected: bool) {
-    let row = index - list::page_start(index);
-    list::draw_empty(&mut ctx.pack, Panel::Right, row, if selected { RowState::Selected } else { RowState::Normal });
-    if index >= rows.len(header) {
-        return;
-    }
-    let line = rows.line(ctx, index);
-    let icon = match (line.folder, line.playlist) {
-        (true, _) => Image::ListFolder(selected),
-        (_, true) => Image::ListPlaylist(selected),
-        _ => Image::ListAudio(selected),
-    };
-    list::draw_image_at(&mut ctx.pack, Panel::Right, row, ICON_RIGHT, ICON_RIGHT_TOP, icon);
-    list::append(Panel::Right, row, LABEL_RIGHT, line.label.as_slice(), theme::row_text(selected), LABEL_RIGHT_WIDTH);
-}
-
-fn draw(ctx: &mut Context, header: &Header, title: Text, left: usize, rows: &Rows, cursor: Option<usize>) {
-    let title = ctx.text(title);
-    background::draw(&mut ctx.pack, Image::ListBackground);
-    ctx.draw_status(title.as_slice());
-    draw_left(ctx, left);
-    draw_right(ctx, header, rows, cursor);
-}
-
-/// Attend une touche en faisant défiler la ligne choisie.
-fn wait_key(ctx: &mut Context, name: &mut Marquee) -> Key {
-    let mut next = clock::now_ms() + marquee::STEP_MS;
-    loop {
-        if let Some(key) = ctx.key() {
-            return key;
-        }
-        let now = clock::now_ms();
-        if now.wrapping_sub(next) as i32 >= 0 {
-            next = now + marquee::STEP_MS;
-            name.step(&mut ctx.pack);
-        }
-    }
-}
-
 fn start_tracks(ctx: &mut Context, order: Order, first: usize, count: usize, index: usize) {
     let tracks = (first..first + count).filter_map(|position| {
         let id = database::track_at(order, position)?;
@@ -253,13 +199,6 @@ fn start_tracks(ctx: &mut Context, order: Order, first: usize, count: usize, ind
     ctx.player.play(&mut ctx.drives, &mut ctx.settings, tracks, origin, index);
 }
 
-/// `redraw` redessine la liste, sous un éventuel message de fichier illisible.
-fn play_tracks(ctx: &mut Context, order: Order, first: usize, count: usize, index: usize, redraw: impl FnOnce(&mut Context)) -> bool {
-    start_tracks(ctx, order, first, count, index);
-    ctx.report_unreadable(redraw);
-    open_player(ctx)
-}
-
 /// Remet en file ce qui jouait dans la médiathèque, à la reprise.
 pub fn resume(ctx: &mut Context, origin: Origin, rank: usize) {
     if let Origin::Tracks { order, first, count } = origin {
@@ -267,99 +206,9 @@ pub fn resume(ctx: &mut Context, origin: Origin, rank: usize) {
     }
 }
 
-/// Retour depuis l'écran de lecture ouvert par l'onglet Lecture : la liste d'où vient le
-/// morceau, le curseur dessus, puis la médiathèque.
-pub fn back_to_origin(ctx: &mut Context, origin: Origin) {
-    let header = Header::load();
-    let cursor = ctx.player.counter().0 as usize - 1;
-    let Origin::Tracks { order, first, count } = origin else { return run(ctx) };
-    let (section, rows) = {
-        {
-            let order = Order::from_number(order);
-            let section = match order {
-                Order::Name => Section::AllTracks,
-                Order::Artist => Section::Artists,
-                Order::Album => Section::Albums,
-                Order::Genre => Section::Genres,
-            };
-            (section, Rows::Tracks(order, first as usize, count as usize))
-        }
-    };
-    let left = SECTIONS.iter().position(|(item, _, _)| *item == section).unwrap_or(0);
-    if !browse_from(ctx, &header, SECTIONS[left].1, left, rows, cursor) {
-        run(ctx);
-    }
-}
-
 /// Ouvre l'écran de lecture. Renvoie vrai s'il faut remonter jusqu'à l'accueil.
 fn open_player(ctx: &mut Context) -> bool {
     ctx.player.is_active() && matches!(player::run(ctx), Exit::Home)
-}
-
-/// Parcourt un niveau du panneau droit. Renvoie vrai s'il faut remonter à l'accueil.
-fn browse(ctx: &mut Context, header: &Header, title: Text, left: usize, rows: Rows) -> bool {
-    browse_from(ctx, header, title, left, rows, 0)
-}
-
-/// Comme `browse`, le curseur placé sur la ligne `start`.
-fn browse_from(ctx: &mut Context, header: &Header, title: Text, left: usize, rows: Rows, start: usize) -> bool {
-    let count = rows.len(header);
-    if count == 0 {
-        ctx.message_over(NO_MUSIC, NO_MUSIC_MS, |ctx| draw(ctx, header, title, left, &rows, None));
-        return false;
-    }
-    let mut cursor = start.min(count - 1);
-    // Ligne choisie à l'écran, si l'écran est à jour (voir `list::same_page`).
-    let mut shown: Option<usize> = None;
-    loop {
-        match shown {
-            Some(previous) if list::same_page(previous, cursor) => {
-                if previous != cursor {
-                    draw_right_row(ctx, header, &rows, previous, false);
-                    draw_right_row(ctx, header, &rows, cursor, true);
-                }
-            }
-            _ => draw(ctx, header, title, left, &rows, Some(cursor)),
-        }
-        shown = Some(cursor);
-        let line = rows.line(ctx, cursor);
-        let row = cursor - list::page_start(cursor);
-        let mut name = Marquee::new(list::text_zone(Panel::Right, row, LABEL_RIGHT, LABEL_RIGHT_WIDTH), line.label);
-        match wait_key(ctx, &mut name) {
-            Key::Minus => cursor = (cursor + 1) % count,
-            Key::Plus => cursor = (cursor + count - 1) % count,
-            Key::Back => return false,
-            Key::Play => {
-                let redraw = |ctx: &mut Context| draw(ctx, header, title, left, &rows, Some(cursor));
-                let home = match rows {
-                    Rows::Tracks(order, first, length) => play_tracks(ctx, order, first, length, cursor, redraw),
-                    Rows::Playlists => match Playlist::read(cursor) {
-                        Some(list) => playlist::run(ctx, list.place, |ctx| draw(ctx, header, title, left, &rows, Some(cursor))),
-                        None => false,
-                    },
-                    Rows::Groups(order @ Order::Album) => {
-                        let Some(group) = Group::read(order, cursor) else { continue };
-                        browse(ctx, header, title, left, Rows::Tracks(order, group.first, group.count))
-                    }
-                    Rows::Groups(order) => {
-                        let Some(group) = Group::read(order, cursor) else { continue };
-                        browse(ctx, header, title, left, Rows::Albums(order, group))
-                    }
-                    Rows::Albums(order, group) if cursor == 0 => play_tracks(ctx, order, group.first, group.count, 0, redraw),
-                    Rows::Albums(order, group) => {
-                        let (first, length) = Rows::album_range(order, &group, cursor - 1);
-                        browse(ctx, header, title, left, Rows::Tracks(order, first, length))
-                    }
-                    Rows::Empty => false,
-                };
-                if home {
-                    return true;
-                }
-                shown = None;
-            }
-            _ => {}
-        }
-    }
 }
 
 /// Remet la médiathèque à jour si un support a changé. Sans musique en cours, c'est
@@ -419,35 +268,387 @@ fn update(ctx: &mut Context) -> Header {
     header
 }
 
-pub fn run(ctx: &mut Context) {
-    let mut header = Header::load();
-    let mut cursor = 0;
-    loop {
-        let (section, title, _) = SECTIONS[cursor];
-        let rows = section_rows(section, &header);
-        draw(ctx, &header, Text::LIBRARY, cursor, &rows, None);
-        match ctx.wait_key() {
-            Key::Minus => cursor = (cursor + 1) % SECTIONS.len(),
-            Key::Plus => cursor = (cursor + SECTIONS.len() - 1) % SECTIONS.len(),
-            Key::Back => return,
-            Key::Play => match section {
-                Section::NowPlaying => {
-                    if open_player(ctx) {
-                        return;
-                    }
-                }
-                Section::Update => {
-                    header = update(ctx);
-                    cursor = 0;
-                }
-                Section::Folders => drive_select::run(ctx),
-                _ => {
-                    if browse(ctx, &header, title, cursor, rows) {
-                        return;
-                    }
-                }
-            },
-            _ => {}
+/// Une ligne du panneau droit et son icône, lue d'avance.
+impl Line {
+    const EMPTY: Line = Line { label: Label::EMPTY, folder: false, playlist: false };
+
+    fn icon(&self, selected: bool) -> Image {
+        match (self.folder, self.playlist) {
+            (true, _) => Image::ListFolder(selected),
+            (_, true) => Image::ListPlaylist(selected),
+            _ => Image::ListAudio(selected),
         }
     }
+}
+
+/// Le panneau droit : la page d'un niveau, la ligne choisie en surbrillance une fois entré.
+struct RightRows {
+    first: usize,
+    lines: [Line; VISIBLE_ROWS],
+    count: usize,
+    cursor: Option<usize>,
+}
+
+impl RightRows {
+    fn row_area(row: usize) -> Rect {
+        ListView::new(Panel::Right, 0).row_area(row)
+    }
+}
+
+impl Component for RightRows {
+    fn area(&self) -> Rect {
+        ListView::new(Panel::Right, 0).area()
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        let clip = display::clip().unwrap_or(Rect::SCREEN);
+        for (row, line) in self.lines.iter().enumerate() {
+            let index = self.first + row;
+            if index >= self.count || !Self::row_area(row).touches(clip) {
+                continue;
+            }
+            let selected = self.cursor == Some(index);
+            if selected {
+                list::draw_empty(pack, Panel::Right, row, RowState::Selected);
+            }
+            list::draw_image_at(pack, Panel::Right, row, ICON_RIGHT, ICON_RIGHT_TOP, line.icon(selected));
+            list::append(Panel::Right, row, LABEL_RIGHT, line.label.as_slice(), theme::row_text(selected), LABEL_RIGHT_WIDTH);
+        }
+    }
+}
+
+/// Les rubriques, dans le panneau gauche.
+struct SectionRows<'a>(&'a PageLabels);
+
+impl list::Rows for SectionRows<'_> {
+    fn count(&self) -> usize {
+        SECTIONS.len()
+    }
+
+    fn draw(&self, pack: &mut Pack, panel: Panel, row: usize, index: usize, selected: bool) {
+        list::draw_image(pack, panel, row, ICON_LEFT, SECTIONS[index].2);
+        list::append(panel, row, LABEL_LEFT, self.0.get(index).as_slice(), theme::row_text(selected), LABEL_LEFT_WIDTH);
+    }
+}
+
+/// Cadre de la médiathèque : fond, titre et rubriques. Les listes de lecture s'y posent.
+struct LibraryFrame {
+    frame: ListFrame,
+    left: ListView,
+    sections: PageLabels,
+}
+
+impl Layers for LibraryFrame {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        self.frame.layers(visit);
+        visit(&ListLayer { view: &self.left, rows: &SectionRows(&self.sections) });
+    }
+}
+
+impl playlist::Frame for LibraryFrame {
+    fn refresh(&mut self, ctx: &Context) {
+        self.frame.refresh(ctx);
+    }
+}
+
+/// Un niveau ouvert dans le panneau droit.
+#[derive(Clone, Copy)]
+struct Level {
+    title: Text,
+    rows: Rows,
+    count: usize,
+    cursor: usize,
+}
+
+/// Niveaux au plus : rubrique, artiste ou genre, album.
+const MAX_LEVELS: usize = 3;
+
+struct LibraryScreen {
+    header: Header,
+    frame: LibraryFrame,
+    levels: [Option<Level>; MAX_LEVELS],
+    depth: usize,
+    right: RightRows,
+    name: Option<Scrolling>,
+    home: bool,
+    /// Ouverte depuis l'onglet Lecture : quitter le dernier niveau ramène la médiathèque
+    /// au début, comme l'origine.
+    from_player: bool,
+}
+
+impl LibraryScreen {
+    fn new(ctx: &mut Context) -> LibraryScreen {
+        let mut sections = PageLabels::new();
+        sections.load(0, SECTIONS.len(), |i| ctx.text(SECTIONS[i].1));
+        LibraryScreen {
+            header: Header::load(),
+            frame: LibraryFrame { frame: ListFrame::new(ctx, Label::EMPTY), left: ListView::new(Panel::Left, 0), sections },
+            levels: [None; MAX_LEVELS],
+            depth: 0,
+            right: RightRows { first: 0, lines: [Line::EMPTY; VISIBLE_ROWS], count: 0, cursor: None },
+            name: None,
+            home: false,
+            from_player: false,
+        }
+    }
+
+    fn level(&self) -> Option<Level> {
+        self.depth.checked_sub(1).and_then(|top| self.levels[top])
+    }
+
+    /// Relit la page du panneau droit : le niveau ouvert, ou l'aperçu de la rubrique.
+    fn load_right(&mut self, ctx: &mut Context) {
+        let (rows, count, cursor) = match self.level() {
+            Some(level) => (level.rows, level.count, Some(level.cursor)),
+            None => {
+                let rows = section_rows(SECTIONS[self.frame.left.cursor].0, &self.header);
+                (rows, rows.len(&self.header), None)
+            }
+        };
+        self.right.first = list::page_start(cursor.unwrap_or(0));
+        for row in 0..VISIBLE_ROWS {
+            let index = self.right.first + row;
+            self.right.lines[row] = if index < count { rows.line(ctx, index) } else { Line::EMPTY };
+        }
+        self.right.count = count;
+        self.right.cursor = cursor;
+    }
+
+    /// La ligne choisie repart du début ; elle défile d'un pas plus tard.
+    fn restart_name(&mut self) {
+        self.name = self.level().map(|level| {
+            let row = level.cursor - list::page_start(level.cursor);
+            let label = self.right.lines[row].label;
+            Scrolling::new(list::text_zone(Panel::Right, row, LABEL_RIGHT, LABEL_RIGHT_WIDTH), label)
+        });
+    }
+
+    /// Titre, panneaux : tout est à redessiner.
+    fn show(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        let title = self.level().map_or(Text::LIBRARY, |level| level.title);
+        self.frame.frame = ListFrame::new(ctx, ctx.text(title));
+        self.load_right(ctx);
+        dirty.add(Rect::SCREEN);
+    }
+
+    /// Ouvre un niveau, sauf s'il est vide : un message le dit alors sur l'écran assombri.
+    fn push(&mut self, ctx: &mut Context, title: Text, rows: Rows, cursor: usize, dirty: &mut Dirty) {
+        let count = rows.len(&self.header);
+        if self.depth == MAX_LEVELS {
+            return;
+        }
+        if count == 0 {
+            // L'origine montre la rubrique, panneau droit vide, sous le message.
+            let saved = self.right.cursor;
+            let title_label = ctx.text(title);
+            let previous = core::mem::replace(&mut self.frame.frame, ListFrame::new(ctx, title_label));
+            self.right.cursor = None;
+            ctx.message_over(NO_MUSIC, NO_MUSIC_MS, |ctx| render_all(&*self, &mut ctx.pack));
+            self.frame.frame = previous;
+            self.right.cursor = saved;
+            dirty.add(Rect::SCREEN);
+            return;
+        }
+        self.levels[self.depth] = Some(Level { title, rows, count, cursor: cursor.min(count - 1) });
+        self.depth += 1;
+        self.show(ctx, dirty);
+    }
+
+    fn pop(&mut self, ctx: &mut Context, dirty: &mut Dirty) {
+        self.depth -= 1;
+        self.levels[self.depth] = None;
+        if self.depth == 0 && core::mem::take(&mut self.from_player) {
+            self.frame.left.cursor = 0;
+        }
+        self.show(ctx, dirty);
+    }
+
+    fn play_tracks(&mut self, ctx: &mut Context, order: Order, first: usize, count: usize, index: usize) -> bool {
+        start_tracks(ctx, order, first, count, index);
+        ctx.report_unreadable(|ctx| render_all(&*self, &mut ctx.pack));
+        open_player(ctx)
+    }
+
+    /// Lecture dans un niveau : jouer, ouvrir une liste, ou descendre d'un niveau.
+    fn enter(&mut self, ctx: &mut Context, level: Level, dirty: &mut Dirty) -> Nav {
+        let cursor = level.cursor;
+        let home = match level.rows {
+            Rows::Tracks(order, first, length) => self.play_tracks(ctx, order, first, length, cursor),
+            Rows::Playlists => match Playlist::read(cursor) {
+                Some(list) => playlist::run_over(ctx, list.place, &mut self.frame),
+                None => false,
+            },
+            Rows::Groups(order @ Order::Album) => {
+                if let Some(group) = Group::read(order, cursor) {
+                    self.push(ctx, level.title, Rows::Tracks(order, group.first, group.count), 0, dirty);
+                }
+                return Nav::Stay;
+            }
+            Rows::Groups(order) => {
+                if let Some(group) = Group::read(order, cursor) {
+                    self.push(ctx, level.title, Rows::Albums(order, group), 0, dirty);
+                }
+                return Nav::Stay;
+            }
+            Rows::Albums(order, group) if cursor == 0 => self.play_tracks(ctx, order, group.first, group.count, 0),
+            Rows::Albums(order, group) => {
+                let (first, length) = Rows::album_range(order, &group, cursor - 1);
+                self.push(ctx, level.title, Rows::Tracks(order, first, length), 0, dirty);
+                return Nav::Stay;
+            }
+            Rows::Empty => false,
+        };
+        if home {
+            self.home = true;
+            return Nav::Close;
+        }
+        self.frame.frame.refresh(ctx);
+        self.show(ctx, dirty);
+        Nav::Stay
+    }
+
+    /// Le niveau du haut de la médiathèque : les rubriques.
+    fn sections_event(&mut self, ctx: &mut Context, key: Key, dirty: &mut Dirty) -> Nav {
+        let cursor = self.frame.left.cursor;
+        let count = SECTIONS.len();
+        let next = match key {
+            Key::Minus => (cursor + 1) % count,
+            Key::Plus => (cursor + count - 1) % count,
+            Key::Back => return Nav::Close,
+            Key::Play => {
+                let (section, title, _) = SECTIONS[cursor];
+                match section {
+                    Section::NowPlaying => {
+                        if open_player(ctx) {
+                            self.home = true;
+                            return Nav::Close;
+                        }
+                    }
+                    Section::Update => {
+                        self.header = update(ctx);
+                        self.frame.left.cursor = 0;
+                    }
+                    Section::Folders => drive_select::run(ctx),
+                    _ => return self.push(ctx, title, section_rows(section, &self.header), 0, dirty).into_nav(),
+                }
+                self.show(ctx, dirty);
+                return Nav::Stay;
+            }
+            _ => return Nav::Stay,
+        };
+        // Deux lignes à gauche, et l'aperçu de la rubrique à droite.
+        let same_page = list::same_page(cursor, next);
+        self.frame.left.move_to(next, dirty);
+        if !same_page {
+            let sections = &mut self.frame.sections;
+            sections.load(next, count, |i| ctx.text(SECTIONS[i].1));
+        }
+        self.load_right(ctx);
+        dirty.add(self.right.area());
+        Nav::Stay
+    }
+
+    fn level_event(&mut self, ctx: &mut Context, mut level: Level, key: Key, dirty: &mut Dirty) -> Nav {
+        let next = match key {
+            Key::Minus => (level.cursor + 1) % level.count,
+            Key::Plus => (level.cursor + level.count - 1) % level.count,
+            Key::Back => {
+                self.pop(ctx, dirty);
+                return Nav::Stay;
+            }
+            Key::Play => return self.enter(ctx, level, dirty),
+            _ => return Nav::Stay,
+        };
+        let previous = level.cursor;
+        level.cursor = next;
+        self.levels[self.depth - 1] = Some(level);
+        if list::same_page(previous, next) {
+            dirty.add(RightRows::row_area(previous % VISIBLE_ROWS));
+            dirty.add(RightRows::row_area(next % VISIBLE_ROWS));
+            self.right.cursor = Some(next);
+        } else {
+            self.load_right(ctx);
+            dirty.add(self.right.area());
+        }
+        Nav::Stay
+    }
+}
+
+/// `push` ne ferme jamais l'écran.
+trait IntoNav {
+    fn into_nav(self) -> Nav;
+}
+
+impl IntoNav for () {
+    fn into_nav(self) -> Nav {
+        Nav::Stay
+    }
+}
+
+impl Layers for LibraryScreen {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        self.frame.layers(visit);
+        visit(&self.right);
+        if let Some(name) = &self.name {
+            visit(name);
+        }
+    }
+}
+
+impl Screen for LibraryScreen {
+    fn input(&self) -> Input {
+        Input::Keys
+    }
+
+    fn event(&mut self, ctx: &mut Context, event: Event, dirty: &mut Dirty) -> Nav {
+        let Event::Key(key) = event else {
+            if let Some(name) = &mut self.name {
+                name.tick(dirty);
+            }
+            return Nav::Stay;
+        };
+        let nav = match self.level() {
+            Some(level) => self.level_event(ctx, level, key, dirty),
+            None => self.sections_event(ctx, key, dirty),
+        };
+        // Comme avant : chaque touche relance le nom choisi depuis le début.
+        self.restart_name();
+        nav
+    }
+}
+
+fn open(ctx: &mut Context, screen: &mut LibraryScreen) {
+    screen.restart_name();
+    navigator::run(ctx, screen);
+}
+
+pub fn run(ctx: &mut Context) {
+    let mut screen = LibraryScreen::new(ctx);
+    screen.show(ctx, &mut Dirty::new());
+    open(ctx, &mut screen);
+}
+
+/// Retour depuis l'écran de lecture ouvert par l'onglet Lecture : la liste d'où vient le
+/// morceau, le curseur dessus, puis la médiathèque.
+pub fn back_to_origin(ctx: &mut Context, origin: Origin) {
+    let cursor = ctx.player.counter().0 as usize - 1;
+    let Origin::Tracks { order, first, count } = origin else { return run(ctx) };
+    let order = Order::from_number(order);
+    let section = match order {
+        Order::Name => Section::AllTracks,
+        Order::Artist => Section::Artists,
+        Order::Album => Section::Albums,
+        Order::Genre => Section::Genres,
+    };
+    let left = SECTIONS.iter().position(|(item, _, _)| *item == section).unwrap_or(0);
+    let mut screen = LibraryScreen::new(ctx);
+    screen.frame.left.cursor = left;
+    screen.from_player = true;
+    let mut dirty = Dirty::new();
+    screen.push(ctx, SECTIONS[left].1, Rows::Tracks(order, first as usize, count as usize), cursor, &mut dirty);
+    if screen.depth == 0 {
+        // Liste vide : la médiathèque, depuis le début.
+        return run(ctx);
+    }
+    open(ctx, &mut screen);
 }
