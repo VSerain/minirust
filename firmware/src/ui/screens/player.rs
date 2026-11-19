@@ -5,7 +5,6 @@
 //! ouvre les réglages. L'appui long sur Menu ne fait rien : chez l'origine il ajoute aux
 //! favoris, retirés de ce firmware, comme le cœur de l'écran. Choix voulu. Retour revient à la
 //! liste, ou à l'accueil en appui long.
-use crate::engine::profile::{self, Part};
 use super::clock as clock_screen;
 use super::{menu, music_settings, usb, volume};
 use crate::engine::storage::settings::Choice;
@@ -392,9 +391,7 @@ pub fn run(ctx: &mut Context) -> Exit {
             } else if !ctx.player.is_paused() && view.seeking.is_none() {
                 view.reels.tick(&mut ctx.pack);
             }
-            let started = profile::begin();
             view.step_texts(&mut ctx.pack);
-            profile::end(Part::Texts, started);
         }
         if ctx.player.is_paused() != view.paused {
             view.paused = ctx.player.is_paused();
@@ -403,10 +400,8 @@ pub fn run(ctx: &mut Context) -> Exit {
             }
         }
         if on {
-            let started = profile::begin();
             show_lyric(ctx, &mut view);
             draw_position(ctx, &mut view);
-            profile::end(Part::Position, started);
         }
     }
 }

@@ -3,7 +3,7 @@
 //! Attendre une touche fait aussi avancer la lecture : c'est ce qui laisse la musique
 //! jouer pendant qu'on parcourt les menus.
 use super::gestures::{Gesture, Gestures};
-use crate::engine::profile::{self, Part};
+use crate::engine::exec::{Exec, Next, Task, Tasks, TASKS};
 use crate::engine::battery::{self, Battery};
 use crate::engine::bluetooth::{Bluetooth, Device, Headset};
 use crate::engine::playback::output;
@@ -19,7 +19,7 @@ use crate::resources::{Image, Pack, Text};
 use crate::ui::components::{background, dialog, status_bar};
 use crate::ui::theme;
 use echo_sdk::keys::Key;
-use echo_sdk::{backlight, clock, display, interrupts, power, usb};
+use echo_sdk::{backlight, clock, display, power, usb};
 
 /// Temps d'affichage de l'écran d'extinction.
 const GOODBYE_MS: u32 = 1500;
@@ -73,7 +73,18 @@ pub struct Context {
     /// Heure de la minuterie d'arrêt, si elle est armée.
     auto_off_at: Option<u32>,
     go_home: bool,
+    /// Ordre, échéances et mesures des tâches de fond (`engine::exec`).
+    exec: Exec,
+    /// Geste lu par la tâche des touches, pas encore rendu par `gesture`.
+    pending_gesture: Option<Gesture>,
 }
+
+/// Ce que fait `tick` : ce qui doit tourner même pendant un long travail (chargement d'un
+/// dossier), comme avant le moteur d'exécution.
+const TICK_TASKS: Tasks = Tasks::of(&[Task::Console, Task::Sound, Task::Bluetooth]);
+/// Les minuteries et la batterie n'ont pas besoin de passer à chaque tour.
+const TIMERS_EVERY_MS: u32 = 100;
+const BATTERY_EVERY_MS: u32 = 100;
 
 impl Context {
     pub fn new(drives: Drives) -> Context {
@@ -107,6 +118,8 @@ impl Context {
             drives,
             player: Player::new(),
             gestures,
+            exec: Exec::new(),
+            pending_gesture: None,
             screen_on: true,
             last_input: now,
             last_use: now,
@@ -250,6 +263,7 @@ impl Context {
     /// l'écran qui s'ouvre.
     pub fn absorb_keys(&mut self) {
         self.gestures.absorb();
+        self.pending_gesture = None;
     }
 
     /// Texte dans la langue choisie.
@@ -264,20 +278,60 @@ impl Context {
 
     /// Fait avancer la lecture. Les écrans animés l'appellent dans leur boucle.
     pub fn tick(&mut self) {
-        // Version de diagnostic : le câble USB sert au port série des relevés.
-        #[cfg(feature = "etapes")]
-        {
-            if usb::cable() && !usb::started() {
-                usb::start();
+        self.run_tasks(TICK_TASKS);
+    }
+
+    /// Passe chaque tâche de `tasks` qui est due, dans l'ordre de priorité.
+    fn run_tasks(&mut self, tasks: Tasks) {
+        for task in TASKS {
+            if !tasks.has(task) || !self.exec.is_due(task) {
+                continue;
             }
-            usb::poll();
-            super::console::poll(self);
+            let started = self.exec.begin();
+            let next = self.run_task(task);
+            self.exec.end(task, started, next);
         }
-        self.player.tick(&mut self.drives, &mut self.settings);
-        let started = profile::begin();
-        self.bluetooth.poll();
-        profile::end(Part::Bluetooth, started);
-        self.follow_bluetooth();
+    }
+
+    /// Un passage d'une tâche.
+    fn run_task(&mut self, task: Task) -> Next {
+        match task {
+            Task::Console => {
+                // Version de diagnostic : le câble USB sert au port série des relevés.
+                #[cfg(feature = "etapes")]
+                {
+                    if usb::cable() && !usb::started() {
+                        usb::start();
+                    }
+                    usb::poll();
+                    super::console::poll(self);
+                }
+                Next::Now
+            }
+            Task::Sound => {
+                self.player.tick(&mut self.drives, &mut self.settings);
+                Next::Now
+            }
+            Task::Keys => {
+                if self.pending_gesture.is_none() {
+                    self.pending_gesture = self.gestures.poll();
+                }
+                Next::Now
+            }
+            Task::Bluetooth => {
+                self.bluetooth.poll();
+                self.follow_bluetooth();
+                Next::Now
+            }
+            Task::Timers => {
+                self.check_timers();
+                Next::After(TIMERS_EVERY_MS)
+            }
+            Task::Battery => {
+                self.check_battery();
+                Next::After(BATTERY_EVERY_MS)
+            }
+        }
     }
 
     /// Suit le casque : le son part vers lui, et ses boutons commandent la lecture.
@@ -370,17 +424,10 @@ impl Context {
     /// Prochain geste. Le bouton marche est traité ici, pour tous les écrans : un clic
     /// éteint ou rallume l'écran, un appui long éteint le lecteur.
     pub fn gesture(&mut self) -> Option<Gesture> {
-        self.tick();
-        self.check_timers();
-        let started = profile::begin();
-        self.check_battery();
-        profile::end(Part::Battery, started);
-        let started = profile::begin();
-        let polled = self.gestures.poll();
-        profile::end(Part::Keys, started);
-        let Some(gesture) = polled else {
+        self.run_tasks(Tasks::ALL);
+        let Some(gesture) = self.pending_gesture.take() else {
             if !self.player.is_busy() {
-                interrupts::sleep();
+                self.exec.sleep();
             }
             return None;
         };
