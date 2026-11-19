@@ -83,7 +83,8 @@ const GLYPHS: [[u8; 5]; (LAST - FIRST + 1) as usize] = [
     [0x00, 0x41, 0x41, 0x7F, 0x00], // ]
 ];
 
-fn glyph(c: u8) -> &'static [u8; 5] {
+/// Les cinq colonnes d'un caractère ; dans chaque octet, le bit 0 est la ligne du haut.
+pub fn glyph(c: u8) -> &'static [u8; 5] {
     let c = c.to_ascii_uppercase();
     let c = if (FIRST..=LAST).contains(&c) { c } else { UNKNOWN };
     &GLYPHS[(c - FIRST) as usize]

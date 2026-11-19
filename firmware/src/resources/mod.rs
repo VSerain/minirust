@@ -15,7 +15,6 @@
 //! secours, avec des aplats à la place des images.
 
 pub mod console_font;
-pub mod font;
 pub mod glyphs;
 pub mod ids;
 mod rock;

@@ -6,7 +6,6 @@
 //! Deux origines : une panique Rust (message et ligne du code), ou une faute du processeur
 //! et une interruption inattendue, que le SDK transmet (`probe::on_crash`).
 use crate::ui::components::console::{Console, Line, COLUMNS};
-use core::fmt::Write;
 use echo_sdk::display::rgb;
 use echo_sdk::keys::{self, Key};
 use echo_sdk::probe::Crash;
@@ -66,8 +65,8 @@ impl Writer<'_> {
     }
 }
 
-impl Write for Writer<'_> {
-    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+impl Writer<'_> {
+    fn write_str(&mut self, text: &str) {
         for c in text.chars() {
             if c == '\n' {
                 self.flush();
@@ -82,7 +81,6 @@ impl Write for Writer<'_> {
             self.line = line.text(ascii.encode_utf8(&mut byte), TEXT);
             self.used += 1;
         }
-        Ok(())
     }
 }
 
@@ -90,9 +88,14 @@ impl Write for Writer<'_> {
 pub fn panic(info: &core::panic::PanicInfo) -> ! {
     let mut console = start("PANIQUE");
     let mut out = Writer { console: &mut console, line: Line::new(), used: 0 };
-    // L'affichage d'une panique donne fichier, ligne et message.
-    let _ = write!(out, "{}", info);
+    // Fichier et ligne, sans le message : l'écrire attirait tout `core::fmt` (plusieurs Ko)
+    // dans l'image, et la ligne suffit à retrouver la cause dans le code.
+    if let Some(location) = info.location() {
+        out.write_str(location.file());
+    }
     out.flush();
+    let line = info.location().map_or(0, |location| location.line());
+    console.print(&Line::new().text("LIGNE ", TEXT).number(line, 1, TEXT));
     wait_power_off(&mut console)
 }
 

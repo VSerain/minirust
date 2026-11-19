@@ -4,7 +4,7 @@
 //! largeur. La petite en fait 32 : 12 lignes, puis la largeur au 25e octet. Elles sont
 //! lues sur la mémoire interne, avec un petit cache car un écran réutilise sans cesse
 //! les mêmes caractères.
-use super::font;
+use super::console_font;
 use echo_sdk::mmc::{Host, EMMC, SECTOR};
 
 const FIRMWARE_LBA: u32 = 0x2000;
@@ -83,9 +83,23 @@ fn available() -> bool {
     })
 }
 
+/// Hauteur où la police de secours pose ses caractères dans la ligne de 16 pixels.
+const FALLBACK_TOP: usize = 5;
+
+/// Secours si la police d'origine manque dans la flash : la petite police de la console de
+/// démarrage, déjà dans le code (5×7, majuscules). Une police complète intégrée pesait 7 Ko
+/// pour un cas qui n'arrive pas avec nos images, qui portent toujours la police d'origine.
 fn fallback(code: u16) -> Glyph {
-    let (width, rows) = font::glyph(if code < 0x100 { code as u8 } else { b'?' });
-    Glyph { width, rows: *rows }
+    let columns = console_font::glyph(if code < 0x80 { code as u8 } else { b'?' });
+    let mut rows = [0u16; ROWS];
+    for (column, bits) in columns.iter().enumerate() {
+        for row in 0..console_font::GLYPH_HEIGHT as usize {
+            if bits >> row & 1 != 0 {
+                rows[FALLBACK_TOP + row] |= 0x8000 >> column;
+            }
+        }
+    }
+    Glyph { width: console_font::ADVANCE as u8, rows }
 }
 
 /// Dessin d'un caractère. S'il n'existe pas dans la police, il reste vide.

@@ -17,6 +17,7 @@ pub mod library;
 pub mod lyrics;
 pub mod playback;
 pub mod exec;
+pub mod sort;
 pub mod storage;
 pub mod tags;
 pub mod time;

@@ -2,6 +2,7 @@
 //!
 //! Le classement a besoin de mémoire : il prend l'anneau audio, libre puisque la lecture
 //! est arrêtée pendant la mise à jour.
+use crate::engine::sort;
 use super::database::{self, Group, Header, Order, Playlist, Track, TrackRef, MAX_GROUPS, MAX_PLAYLISTS, MAX_TRACKS};
 use crate::engine::codecs::format::Format;
 use crate::engine::playback::ring;
@@ -261,7 +262,7 @@ fn classify(order: Order, count: usize, progress: &mut impl FnMut()) -> usize {
         }
     }
     let keys = &mut keys()[..used];
-    keys.sort_unstable_by(|a, b| {
+    sort::sort_by(keys, |a, b| {
         progress();
         compare(order, a, b)
     });
@@ -306,7 +307,7 @@ fn sort_playlists(count: usize) {
             *slot = playlist;
         }
     }
-    all.sort_unstable_by(|a, b| compare_text(a.name.as_slice(), b.name.as_slice()));
+    sort::sort_by(all, |a, b| compare_text(a.name.as_slice(), b.name.as_slice()));
     for (index, playlist) in all.iter().enumerate() {
         playlist.write(index);
     }
