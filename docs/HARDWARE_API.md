@@ -830,6 +830,11 @@ Avant le 19/11/2026, seuls la vitesse (6) et l'alimentation (7) étaient faits :
 module restait muet. Avec la séquence complète, il répond et trouve les appareils (vérifié le
 19/11/2026 : « JBL Soundgear Sense » trouvé en ~25 s).
 
+**Le son vers le casque** : à la connexion, l'origine passe GPIO2.0 à 1 et GPIO2.14 à 0 (GRF `0x40` =
+`0x00030000` et `0x44` = `0x30000000` pour les mettre en GPIO). GPIO2.0 aiguille l'I2S vers le module,
+GPIO2.14 coupe le jack. Sans cela, sur le vrai lecteur, le casque était connecté mais le son restait sur
+le jack ; avec, le son part dans le casque (vérifié le 19/11/2026). Retour au jack : l'inverse.
+
 Trames du **vrai module**, relevées sur un 512 Mo (traces `BT>` / `BT<` de la version `etapes`) :
 
 | Trame | Sens |
@@ -840,6 +845,9 @@ Trames du **vrai module**, relevées sur un 512 Mo (traces `BT>` / `BT<` de la v
 | `CQSOK` | réponse à `CQ00` pendant une recherche |
 | `CQIOK` | réponse à `CQ00` au repos (le module simulé envoie `CQI`) |
 | `CSnn<adr>nom`, `CSEN` | appareil trouvé, fin de recherche : comme le module simulé |
+| `CH06<adr>` → `CKKK`, `CHOK` | reconnexion à l'appareil appairé, réussie |
+| `CQOnn<adr>nom` | réponse à `CQ00` une fois connecté |
+| `CYOK` | réponse à `CY0<niveau>` |
 
 
 Trames relevées sur le firmware d'origine, avec le module simulé de l'émulateur. `<adr>` = 6 octets.

@@ -161,6 +161,21 @@ pub fn prepare_output(rate_code: u8) -> Result<(), Error> {
     Ok(())
 }
 
+/// GRF : GPIO2.0 puis GPIO2.14 en simples GPIO, écrits par l'origine avant de les basculer.
+const GRF_ROUTE_PINS: [(u32, u32); 2] = [(0x5001_0040, 0x0003_0000), (0x5001_0044, 0x3000_0000)];
+
+/// Envoie le son vers le module Bluetooth (vrai) ou vers le jack. Relevé sur l'origine à la
+/// connexion d'un casque : `STARTUP` (GPIO2.0) monte et `QUIET` (GPIO2.14) descend. GPIO2.0
+/// aiguillerait donc l'I2S vers le module, et GPIO2.14 couperait la sortie jack. Le retour au
+/// jack (l'inverse) est déduit : c'est l'état de l'origine pendant une lecture normale.
+pub fn route_to_bluetooth(on: bool) {
+    for (address, value) in GRF_ROUTE_PINS {
+        crate::reg::write(address, value);
+    }
+    STARTUP.output(on);
+    QUIET.output(!on);
+}
+
 /// Seconde moitié, l'horloge audio relancée juste avant : on lâche `STARTUP`, puis la
 /// sourdine. L'origine laisse ~58 ms sous sourdine, horloge arrêtée, avant la relance.
 pub fn release_output() -> Result<(), Error> {

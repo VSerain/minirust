@@ -195,7 +195,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan]");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco]");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -218,6 +218,12 @@ fn run(ctx: &mut Context, line: &[u8]) {
             match first {
                 Some(b"on") => ctx.bluetooth.power(true),
                 Some(b"off") => ctx.bluetooth.power(false),
+                Some(b"reco") => {
+                    ctx.bluetooth.power(true);
+                    if let Some(paired) = ctx.settings.paired {
+                        ctx.bluetooth.reconnect(crate::engine::bluetooth::Device { address: paired.address, name: paired.name });
+                    }
+                }
                 Some(b"scan") => {
                     ctx.bluetooth.power(true);
                     ctx.bluetooth.scan();

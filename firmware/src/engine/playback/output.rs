@@ -25,6 +25,9 @@ static DACS_READY: AtomicBool = AtomicBool::new(false);
 /// le niveau du flux annoncé au casque est alors 0, comme sur le firmware d'origine.
 pub fn route_to_bluetooth(on: bool, silent: bool, settings: &Settings) {
     TO_BLUETOOTH.store(on, Ordering::Relaxed);
+    // Le son lui-même : vers le module, jack coupé, comme l'origine. Sans cela, sur le vrai
+    // lecteur, le casque était connecté mais le son restait sur le jack.
+    cs43131::route_to_bluetooth(on);
     if on && silent {
         bluetooth::send(&[b'C', b'Y', b'0', 0, 0]);
     } else {
@@ -95,6 +98,10 @@ pub fn finish_power_up(rate: Rate) {
     echo_sdk::clock::delay_ms(cs43131::QUIET_MS);
     echo_sdk::audio::start(rate);
     let _ = cs43131::release_output();
+    // La mise en route rend le son au jack : un casque déjà connecté le reprend.
+    if TO_BLUETOOTH.load(Ordering::Relaxed) {
+        cs43131::route_to_bluetooth(true);
+    }
 }
 
 /// Applique tous les réglages de sortie, au lancement d'un morceau.
