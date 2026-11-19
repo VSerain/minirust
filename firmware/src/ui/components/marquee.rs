@@ -74,14 +74,31 @@ impl Marquee {
         text::draw_in(zone.font, x, zone.y, self.visible(), zone.color, zone.x + zone.width);
     }
 
-    /// Avance d'un pas, s'il y a de quoi.
-    pub fn step(&mut self, pack: &mut Pack) {
+    /// Avance d'un pas sans dessiner. Vrai si le texte a bougé (sa zone est à redessiner).
+    pub fn advance(&mut self) -> bool {
         let font = self.zone.font;
         if text::width_in(font, self.text.as_slice()) <= self.zone.width {
-            return;
+            return false;
         }
         let at_end = text::width_in(font, self.visible()) <= self.zone.width;
         self.first = if at_end { 0 } else { self.first + 1 };
-        self.draw(pack);
+        true
+    }
+
+    /// Avance d'un pas, s'il y a de quoi.
+    pub fn step(&mut self, pack: &mut Pack) {
+        if self.advance() {
+            self.draw(pack);
+        }
+    }
+}
+
+impl crate::ui::render::Component for Marquee {
+    fn area(&self) -> display::Rect {
+        display::Rect::new(self.zone.x, self.zone.y, self.zone.width, HEIGHT)
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        Marquee::draw(self, pack);
     }
 }

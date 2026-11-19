@@ -82,6 +82,12 @@ fn draw_area(screen: &dyn Layers, area: Rect, pack: &mut Pack) {
     });
 }
 
+/// Redessine tout, tout de suite : sous une fenêtre de dialogue, l'écran est redessiné
+/// assombri avant que la fenêtre se pose dessus.
+pub fn render_all(screen: &dyn Layers, pack: &mut Pack) {
+    draw_area(screen, Rect::SCREEN, pack);
+}
+
 /// Redessine les zones sales, puis les oublie.
 pub fn render(screen: &dyn Layers, dirty: &mut Dirty, pack: &mut Pack) {
     for rect in &dirty.rects[..dirty.len] {
