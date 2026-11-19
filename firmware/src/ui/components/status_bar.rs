@@ -70,3 +70,20 @@ pub fn draw(pack: &mut Pack, volume: u8, title: &[u16], playing: bool) {
     draw_edges(pack, volume, playing);
     text::draw_centered(TITLE_X, TITLE_WIDTH, TITLE_Y, title, theme::palette().accent);
 }
+
+/// La barre d'état complète, pour le moteur de rendu.
+pub struct StatusBar {
+    pub volume: u8,
+    pub title: crate::resources::texts::Label,
+    pub playing: bool,
+}
+
+impl crate::ui::render::Component for StatusBar {
+    fn area(&self) -> Rect {
+        BAR
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw(pack, self.volume, self.title.as_slice(), self.playing);
+    }
+}

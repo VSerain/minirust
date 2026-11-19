@@ -8,3 +8,16 @@ pub fn draw(pack: &mut Pack, image: Image) {
         display::clear(theme::palette().panel);
     }
 }
+
+/// Un fond plein écran, pour le moteur de rendu.
+pub struct Backdrop(pub Image);
+
+impl crate::ui::render::Component for Backdrop {
+    fn area(&self) -> display::Rect {
+        display::Rect::SCREEN
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        draw(pack, self.0);
+    }
+}

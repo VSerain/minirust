@@ -3,7 +3,9 @@ use super::marquee::{Background, Zone};
 use super::text;
 use crate::resources::glyphs::Font;
 use crate::resources::{Image, Pack};
+use crate::ui::render::Dirty;
 use crate::ui::theme::*;
+use echo_sdk::display::{self, Rect};
 
 /// Haut d'une ligne dans le fond : la barre de sélection y commence.
 const FIRST_BAR: u16 = 23;
@@ -119,4 +121,82 @@ pub fn text_zone(panel: Panel, row: usize, offset: u16, width: u16) -> Zone {
 /// Première ligne de la page qui contient `cursor` : les listes défilent page par page.
 pub fn page_start(cursor: usize) -> usize {
     cursor / VISIBLE_ROWS * VISIBLE_ROWS
+}
+
+/// Ce qu'une `ListView` affiche : ses lignes, dessinées à la demande.
+pub trait Rows {
+    fn count(&self) -> usize;
+    /// Dessine l'élément `index` à la ligne `row` du panneau, sur son fond (barre ou fond
+    /// d'écran, déjà peint).
+    fn draw(&self, pack: &mut Pack, panel: Panel, row: usize, index: usize, selected: bool);
+}
+
+/// Une liste paginée dans un panneau, pour le moteur de rendu : elle sait quelles lignes
+/// redessiner quand le curseur bouge.
+pub struct ListView {
+    pub panel: Panel,
+    pub cursor: usize,
+}
+
+impl ListView {
+    pub const fn new(panel: Panel, cursor: usize) -> ListView {
+        ListView { panel, cursor }
+    }
+
+    /// Les six lignes du panneau.
+    pub fn area(&self) -> Rect {
+        let (_, x, width) = self.panel.bar();
+        Rect::new(x, FIRST_BAR, width, BAR_HEIGHT * VISIBLE_ROWS as u16)
+    }
+
+    pub fn row_area(&self, row: usize) -> Rect {
+        let (_, x, width) = self.panel.bar();
+        Rect::new(x, bar_y(row), width, BAR_HEIGHT)
+    }
+
+    /// Déplace le curseur. Sur la même page, seules l'ancienne et la nouvelle ligne sont à
+    /// redessiner : tout redessiner à chaque pas faisait clignoter la liste sur le vrai
+    /// lecteur, et couper le son.
+    pub fn move_to(&mut self, cursor: usize, dirty: &mut Dirty) {
+        if same_page(self.cursor, cursor) {
+            dirty.add(self.row_area(self.cursor % VISIBLE_ROWS));
+            dirty.add(self.row_area(cursor % VISIBLE_ROWS));
+        } else {
+            dirty.add(self.area());
+        }
+        self.cursor = cursor;
+    }
+
+    /// Dessine les lignes de la page du curseur qui touchent la zone à refaire.
+    pub fn draw(&self, pack: &mut Pack, rows: &dyn Rows) {
+        let clip = display::clip().unwrap_or(Rect::SCREEN);
+        let first = page_start(self.cursor);
+        for row in 0..VISIBLE_ROWS {
+            let index = first + row;
+            if index >= rows.count() || !self.row_area(row).touches(clip) {
+                continue;
+            }
+            let selected = index == self.cursor;
+            if selected {
+                draw_empty(pack, self.panel, row, RowState::Selected);
+            }
+            rows.draw(pack, self.panel, row, index, selected);
+        }
+    }
+}
+
+/// Une `ListView` et ses lignes, vues comme un composant le temps d'un rendu.
+pub struct ListLayer<'a> {
+    pub view: &'a ListView,
+    pub rows: &'a dyn Rows,
+}
+
+impl crate::ui::render::Component for ListLayer<'_> {
+    fn area(&self) -> Rect {
+        self.view.area()
+    }
+
+    fn draw(&self, pack: &mut Pack) {
+        self.view.draw(pack, self.rows);
+    }
 }
