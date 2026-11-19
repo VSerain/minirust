@@ -18,6 +18,26 @@ const FILTERS: [Filter; 5] = [
 /// Vrai quand un casque Bluetooth est connecté. Les DAC restent allumés, comme sur
 /// l'origine : on ignore si le module prend le son en numérique ou à leur sortie.
 static TO_BLUETOOTH: AtomicBool = AtomicBool::new(false);
+/// Dernier niveau annoncé au casque, à répéter quand le son se met à circuler.
+static LEVEL: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Annonce au casque le niveau du flux (`CY0`), et le retient.
+fn send_level(level: u8) {
+    LEVEL.store(level, Ordering::Relaxed);
+    bluetooth::send(&[b'C', b'Y', b'0', level, 0]);
+}
+
+/// Le son vient de se mettre à circuler (lancement, reprise) : le niveau est annoncé à nouveau.
+/// Le vrai module ne démarre le flux vers le casque que si on le lui annonce pendant que le
+/// son circule ; annoncé juste avant, il l'acceptait (`CYOK`) mais le casque restait muet
+/// jusqu'à un appui sur sa touche lecture. L'origine l'envoie deux fois, le second tombant
+/// une fois le son parti.
+pub fn stream_flowing() {
+    let level = LEVEL.load(Ordering::Relaxed);
+    if TO_BLUETOOTH.load(Ordering::Relaxed) && level != 0 {
+        send_level(level);
+    }
+}
 /// Vrai une fois les DAC allumés et réglés.
 static DACS_READY: AtomicBool = AtomicBool::new(false);
 
@@ -29,7 +49,7 @@ pub fn route_to_bluetooth(on: bool, silent: bool, settings: &Settings) {
     // lecteur, le casque était connecté mais le son restait sur le jack.
     cs43131::route_to_bluetooth(on);
     if on && silent {
-        bluetooth::send(&[b'C', b'Y', b'0', 0, 0]);
+        send_level(0);
     } else {
         apply_volume(settings);
     }
@@ -41,7 +61,7 @@ pub fn route_to_bluetooth(on: bool, silent: bool, settings: &Settings) {
 pub fn apply_volume(settings: &Settings) {
     let _ = cs43131::set_volume_balance(settings.attenuation(), settings.balance);
     if TO_BLUETOOTH.load(Ordering::Relaxed) {
-        bluetooth::send(&[b'C', b'Y', b'0', settings.volume, 0]);
+        send_level(settings.volume);
     }
 }
 
@@ -53,7 +73,7 @@ pub fn mute() {
 /// Dit au casque si le son s'arrête : en pause ou à l'arrêt, le niveau du flux passe à zéro.
 pub fn bluetooth_pause(paused: bool, settings: &Settings) {
     if TO_BLUETOOTH.load(Ordering::Relaxed) {
-        bluetooth::send(&[b'C', b'Y', b'0', if paused { 0 } else { settings.volume }, 0]);
+        send_level(if paused { 0 } else { settings.volume });
     }
 }
 

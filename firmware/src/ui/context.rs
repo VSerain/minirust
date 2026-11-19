@@ -397,7 +397,11 @@ impl Context {
         match self.bluetooth.take_headset() {
             Some(Headset::Previous) => self.player.send(Command::Previous),
             Some(Headset::Next) => self.player.send(Command::Next),
-            Some(Headset::PlayPause) => self.player.send(Command::TogglePause),
+            // Le casque dit ce qu'il veut, lecture ou pause : on ne bascule que si besoin. Une
+            // bascule à chaque trame mettait en pause un « lecture » reçu en lisant déjà.
+            Some(Headset::Play) if self.player.is_paused() => self.player.send(Command::TogglePause),
+            Some(Headset::Pause) if !self.player.is_paused() => self.player.send(Command::TogglePause),
+            Some(Headset::Play | Headset::Pause) => {}
             None => {}
         }
     }

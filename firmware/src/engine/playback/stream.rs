@@ -228,6 +228,7 @@ impl Stream {
             // tour tant que l'anneau se vide, et la ligne se répétait sans fin.
             if !self.flowing && !finished {
                 trace::step("SON LANCE (DMA)");
+                output::stream_flowing();
             }
             feeder::resume();
             self.flowing = !finished;

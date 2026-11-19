@@ -195,7 +195,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco]");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME]");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -218,6 +218,17 @@ fn run(ctx: &mut Context, line: &[u8]) {
             match first {
                 Some(b"on") => ctx.bluetooth.power(true),
                 Some(b"off") => ctx.bluetooth.power(false),
+                // Trame brute vers le module, terminée par un octet nul comme les nôtres :
+                // pour essayer des commandes sur le vrai module (`bt tx CC00`).
+                Some(b"tx") => {
+                    if let Some(frame) = second {
+                        let mut bytes = [0u8; 16];
+                        let n = frame.len().min(bytes.len() - 1);
+                        bytes[..n].copy_from_slice(&frame[..n]);
+                        crate::engine::trace::bytes("BT>", &bytes[..n + 1]);
+                        echo_sdk::bluetooth::send(&bytes[..n + 1]);
+                    }
+                }
                 Some(b"reco") => {
                     ctx.bluetooth.power(true);
                     if let Some(paired) = ctx.settings.paired {

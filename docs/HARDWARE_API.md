@@ -848,6 +848,16 @@ Trames du **vrai module**, relevées sur un 512 Mo (traces `BT>` / `BT<` de la v
 | `CH06<adr>` → `CKKK`, `CHOK` | reconnexion à l'appareil appairé, réussie |
 | `CQOnn<adr>nom` | réponse à `CQ00` une fois connecté |
 | `CYOK` | réponse à `CY0<niveau>` |
+| `CCOK`, `CPOK` | le casque demande lecture, pause (le module simulé envoyait `CC00` pour les deux) |
+| `CBOK` | le casque demande le morceau suivant ; `CB00` envoyé au module produit aussi `CBOK` |
+| `CPER` | réponse à `CP00` envoyé par nous quand le module ne diffuse pas |
+
+**Ouvert (19/11/2026)** : lancé depuis le lecteur, un morceau ne s'entend pas dans le casque tant que
+la touche lecture du casque n'a pas été pressée (`CCOK`) ; ensuite pause et lecture marchent dans les deux
+sens. L'origine, face au module simulé, n'envoie que `CY0<niveau>` (deux fois au lancement, 0 en pause) :
+nous faisons de même. `CC00` envoyé au module ne donne que `CKKK`. La commande qui fait démarrer la
+diffusion depuis le lecteur reste à trouver (dans le code Bluetooth de l'origine). Le bouton « précédent »
+du casque n'a encore donné aucune trame observée.
 
 
 Trames relevées sur le firmware d'origine, avec le module simulé de l'émulateur. `<adr>` = 6 octets.

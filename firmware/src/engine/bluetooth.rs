@@ -37,7 +37,10 @@ const NO_DEVICE: Device = Device { address: [0; ADDRESS_BYTES], name: Label::EMP
 pub enum Headset {
     Previous,
     Next,
-    PlayPause,
+    /// `CC` : le casque demande la lecture.
+    Play,
+    /// `CP` : le casque demande la pause. Le module simulé ne l'envoie pas ; le vrai, si.
+    Pause,
 }
 
 /// Issue de la dernière tentative de connexion.
@@ -197,7 +200,8 @@ impl Bluetooth {
             (b'T', _) => self.connected = None,
             (b'A', _) => self.headset = Some(Headset::Previous),
             (b'B', _) => self.headset = Some(Headset::Next),
-            (b'C', _) => self.headset = Some(Headset::PlayPause),
+            (b'C', _) => self.headset = Some(Headset::Play),
+            (b'P', _) => self.headset = Some(Headset::Pause),
             _ => {}
         }
     }
