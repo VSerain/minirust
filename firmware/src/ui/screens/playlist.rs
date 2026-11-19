@@ -13,8 +13,12 @@ use crate::engine::storage::settings::Origin;
 use crate::engine::tags::Tags;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Text};
-use crate::ui::components::list::{self, Panel, RowState};
+use crate::resources::Pack;
+use crate::ui::components::list::{self, ListLayer, ListView, Panel, RowState, Rows};
 use crate::ui::context::Context;
+use crate::ui::navigator::{self, Event, Input, Nav, Screen};
+use crate::ui::render::{render_all, Component, Dirty, Layers};
+use echo_sdk::display::Rect;
 use crate::ui::theme::{self, VISIBLE_ROWS};
 use echo_sdk::keys::Key;
 
@@ -136,4 +140,120 @@ pub fn run(ctx: &mut Context, place: TrackRef, frame: impl Fn(&mut Context)) -> 
             _ => {}
         }
     }
+}
+
+/// Le cadre autour de la liste : l'écran qui l'ouvre, porté sur le moteur de rendu. Il se
+/// remet à jour (volume, lecture) après l'écran de lecture.
+pub trait Frame: Layers {
+    fn refresh(&mut self, ctx: &Context);
+}
+
+impl Frame for super::drive_select::DrivesFrame {
+    fn refresh(&mut self, ctx: &Context) {
+        super::drive_select::DrivesFrame::refresh(self, ctx);
+    }
+}
+
+/// Titres de la page affichée, lus d'avance.
+struct Titles<'a> {
+    first: usize,
+    labels: &'a [Label; VISIBLE_ROWS],
+    count: usize,
+}
+
+impl Rows for Titles<'_> {
+    fn count(&self) -> usize {
+        self.count
+    }
+
+    fn draw(&self, pack: &mut Pack, panel: Panel, row: usize, index: usize, selected: bool) {
+        list::draw_image_at(pack, panel, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
+        list::append(panel, row, LABEL_OFFSET, self.labels[index - self.first].as_slice(), theme::row_text(selected), LABEL_WIDTH);
+    }
+}
+
+struct PlaylistScreen<'a> {
+    frame: &'a mut dyn Frame,
+    place: TrackRef,
+    count: usize,
+    list: ListView,
+    first: usize,
+    labels: [Label; VISIBLE_ROWS],
+    home: bool,
+}
+
+impl PlaylistScreen<'_> {
+    /// « Aléatoire », puis les titres de la page du curseur.
+    fn load_page(&mut self, ctx: &mut Context) {
+        self.first = list::page_start(self.list.cursor);
+        for row in 0..VISIBLE_ROWS {
+            let index = self.first + row;
+            self.labels[row] = match index {
+                0 => ctx.text(SHUFFLE),
+                _ if index <= self.count => title(ctx, tracks()[index - 1]),
+                _ => Label::EMPTY,
+            };
+        }
+    }
+}
+
+impl Layers for PlaylistScreen<'_> {
+    fn layers(&self, visit: &mut dyn FnMut(&dyn Component)) {
+        self.frame.layers(visit);
+        visit(&ListLayer { view: &self.list, rows: &Titles { first: self.first, labels: &self.labels, count: self.count + 1 } });
+    }
+}
+
+impl Screen for PlaylistScreen<'_> {
+    fn input(&self) -> Input {
+        Input::Keys
+    }
+
+    fn event(&mut self, ctx: &mut Context, event: Event, dirty: &mut Dirty) -> Nav {
+        let rows = self.count + 1;
+        let cursor = self.list.cursor;
+        let next = match event {
+            Event::Key(Key::Minus) => (cursor + 1) % rows,
+            Event::Key(Key::Plus) => (cursor + rows - 1) % rows,
+            Event::Key(Key::Back) => return Nav::Close,
+            Event::Key(Key::Play) if self.count > 0 => {
+                let start = if cursor == 0 {
+                    shuffle(self.count);
+                    0
+                } else {
+                    cursor - 1
+                };
+                let origin = Origin::Playlist { folder: self.place.folder, offset: self.place.offset };
+                ctx.player.play(&mut ctx.drives, &mut ctx.settings, tracks()[..self.count].iter().copied(), origin, start);
+                ctx.report_unreadable(|ctx| render_all(&*self, &mut ctx.pack));
+                if ctx.player.is_active() && matches!(player::run(ctx), Exit::Home) {
+                    self.home = true;
+                    return Nav::Close;
+                }
+                // Après « Aléatoire », la liste reprend son ordre.
+                self.count = load(ctx, self.place);
+                self.frame.refresh(ctx);
+                self.load_page(ctx);
+                dirty.add(Rect::SCREEN);
+                return Nav::Stay;
+            }
+            _ => return Nav::Stay,
+        };
+        let same_page = list::same_page(cursor, next);
+        self.list.move_to(next, dirty);
+        if !same_page {
+            self.load_page(ctx);
+        }
+        Nav::Stay
+    }
+}
+
+/// Ouvre la liste `place` par-dessus `frame`, un écran porté sur le moteur de rendu.
+/// Renvoie vrai s'il faut remonter à l'accueil.
+pub fn run_over(ctx: &mut Context, place: TrackRef, frame: &mut dyn Frame) -> bool {
+    let count = load(ctx, place);
+    let mut screen = PlaylistScreen { frame, place, count, list: ListView::new(Panel::Right, 0), first: 0, labels: [Label::EMPTY; VISIBLE_ROWS], home: false };
+    screen.load_page(ctx);
+    navigator::run(ctx, &mut screen);
+    screen.home
 }
