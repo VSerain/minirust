@@ -182,13 +182,16 @@ impl Bluetooth {
             (b'V', _) => self.ready = true,
             (b'S', b'E') => self.scanning = false,
             (b'S', _) => {
-                if let (Some(device), true) = (parse_device(&frame[4..]), self.count < MAX_DEVICES) {
+                if let (Some(device), true) = (frame.get(4..).and_then(parse_device), self.count < MAX_DEVICES) {
                     self.devices[self.count] = device;
                     self.count += 1;
                 }
             }
             (b'Q', b'I') => self.connected = None,
-            (b'Q', _) => self.connected = parse_device(&frame[5..]),
+            (b'Q', b'O') => self.connected = frame.get(5..).and_then(parse_device),
+            // Le vrai module répond aussi à `CQ00` par des trames de 3 octets que le module
+            // simulé n'envoie pas : lues comme « connecté à… », elles faisaient lire au-delà
+            // de la trame (panique). Ignorées ; les traces `BT<` les montrent.
             (b'L' | b'H', b'O') => self.connection = Connection::Done,
             (b'L' | b'H', _) => self.connection = Connection::Failed,
             (b'T', _) => self.connected = None,

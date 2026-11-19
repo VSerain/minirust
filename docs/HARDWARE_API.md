@@ -827,7 +827,20 @@ reproduire telle quelle : l'émulateur ignore broches et horloges, le vrai lecte
 7. GPIO2.7 à 1 : le module s'allume.
 
 Avant le 19/11/2026, seuls la vitesse (6) et l'alimentation (7) étaient faits : sur le vrai lecteur, le
-module ne trouvait aucun appareil (à confirmer une fois la séquence complète essayée).
+module restait muet. Avec la séquence complète, il répond et trouve les appareils (vérifié le
+19/11/2026 : « JBL Soundgear Sense » trouvé en ~25 s).
+
+Trames du **vrai module**, relevées sur un 512 Mo (traces `BT>` / `BT<` de la version `etapes`) :
+
+| Trame | Sens |
+|---|---|
+| `C0`, `E0` | octets isolés à l'allumage, avant `CV15` |
+| `CV15` | prêt (le module simulé envoie `CV1`) |
+| `CKKK` | réponse à `CS00` : recherche acceptée |
+| `CQSOK` | réponse à `CQ00` pendant une recherche |
+| `CQIOK` | réponse à `CQ00` au repos (le module simulé envoie `CQI`) |
+| `CSnn<adr>nom`, `CSEN` | appareil trouvé, fin de recherche : comme le module simulé |
+
 
 Trames relevées sur le firmware d'origine, avec le module simulé de l'émulateur. `<adr>` = 6 octets.
 
