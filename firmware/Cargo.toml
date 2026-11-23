@@ -13,6 +13,10 @@ bench = false
 [features]
 # Étapes du lancement d'un morceau écrites en bas de l'écran : etapes/MINIRUST.IMG.
 etapes = []
+# Essai dans l'émulateur : le WAV passe d'emblée par notre programme du cœur 1.
+coeur1_wav = []
+# Pareil pour le MP3 (décodeur Helix sur le cœur 1).
+coeur1_mp3 = []
 
 [dependencies]
 echo-sdk = { path = "../sdk" }

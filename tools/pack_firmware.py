@@ -19,11 +19,18 @@ TABLE, MODULES = 0x208, 2
 elf, out = sys.argv[1:3]
 stock = sys.argv[3] if len(sys.argv) > 3 else None
 PACK_OFFSET = 0x2A0000
-CODEC_OFFSET = 0x200000
+# Décodeurs : les dix d'origine (621 Ko) et notre programme du cœur 1, jusqu'au paquet
+# d'images. Hors de la section firmware déclarée par l'en-tête (0x200 à 0x185BBC), comme avant
+# à 0x200000 ; descendus à 0x190000 le 23/11/2026 pour faire place au décodeur MP3 Helix.
+CODEC_OFFSET = 0x190000
 CODEC_MAGIC = b'ECOD'
 SECTOR = 512
 # Decoder number, as the stock firmware sends it, and its module in the stock image.
 CODEC_NUMBERS = {0: 'mp3', 1: 'wma', 2: 'aac', 3: 'wav', 4: 'ogg', 6: 'flac', 7: 'alac', 8: 'ape', 9: 'dff', 10: 'dsf'}
+# Notre programme du cœur 1 (firmware/core1), rangé comme un décodeur sous ce numéro, si
+# build.sh l'a produit (dossier dans la variable ECHO_CORE1 : code.bin et data.bin).
+CORE1_NUMBER = 11
+CODEC_AREA_BYTES = PACK_OFFSET - CODEC_OFFSET
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
 FONT_OFFSET = 0x1880000
 TEXT_OFFSET = 0x1AA0000
@@ -51,7 +58,14 @@ def codec_area(stock):
         code_at, code_len = add(f'{stock}/codecs/{name}.code.bin')
         data_at, data_len = add(f'{stock}/codecs/{name}.data.bin')
         struct.pack_into('<4I', directory, 16 + 16 * number, code_at, code_len, data_at, data_len)
+    core1 = os.environ.get('ECHO_CORE1')
+    if core1:
+        code_at, code_len = add(f'{core1}/code.bin')
+        data_at, data_len = add(f'{core1}/data.bin')
+        struct.pack_into('<4I', directory, 16 + 16 * CORE1_NUMBER, code_at, code_len, data_at, data_len)
+        print(f'programme du cœur 1 : {code_len // 1000} ko de code')
     print(f'décodeurs: {len(CODEC_NUMBERS)}, {len(blobs) // 1000} ko')
+    assert SECTOR + len(blobs) <= CODEC_AREA_BYTES, 'décodeurs au-delà de leur zone'
     return bytes(directory + blobs)
 
 

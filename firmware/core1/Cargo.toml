@@ -1,0 +1,18 @@
+[package]
+name = "echo-core1"
+version = "0.1.0"
+edition = "2021"
+description = "Programme du cœur 1 : décodage et traitement du son, à la place des décodeurs d'origine"
+
+[[bin]]
+name = "echo-core1"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

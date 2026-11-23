@@ -289,10 +289,146 @@ double du calcul : le Cortex-M3 n'a pas de cache et le code tourne en RAM, c'est
 aller plus loin, il faut moins de travail par échantillon ou un autre cœur : le cœur 1, libre à
 ~90 %, est la suite (étape 2).
 
+### Étape 2 : validée dans l'émulateur (23/11/2026)
+
+`firmware/core1` : notre programme du cœur 1 (WAV + égaliseur par blocs), rangé dans l'image
+sous le n° 11. Il parle le protocole mailbox de l'origine, et le canal 3 sert aux réglages de
+l'égaliseur. Choix du chemin : console `coeur1 wav on|off` (version `etapes`), ou fonction
+`coeur1_wav` pour l'émulateur, qui n'a pas de console. Essai : un WAV de 20 s (44,1 kHz,
+données à l'octet 246), joué en entier. Sans égaliseur, la sortie des DAC est identique au
+fichier, octet pour octet. Avec un préréglage, elle est identique à celle du cœur 0.
+L'essai a aussi trouvé un défaut de notre lecteur WAV du cœur 0 : une trame coupée au bout du
+premier secteur, d'où 2 octets perdus et gauche/droite inversées ensuite. Il est corrigé
+(`wav_source.rs`, `read_all` sur des trames entières). Reste : la mesure sur le vrai lecteur.
+
 ### Décisions (23/11/2026)
 
 - **D'abord l'égaliseur par blocs** sur le cœur 0 (étape 1).
 - **Tous les formats à terme** : les dix décodeurs d'origine seront remplacés un par un ; tant
   qu'un format n'est pas couvert, son décodeur d'origine reste.
-- **Décodeurs libres en C éprouvés** (minimp3…), compilés avec `arm-none-eabi-gcc` et appelés
-  depuis le Rust du cœur 1.
+- **Décodeurs libres en C éprouvés**, compilés avec `arm-none-eabi-gcc` et appelés depuis le
+  Rust du cœur 1. Pour le MP3, Helix (virgule fixe) plutôt que minimp3 (flottants : le
+  Cortex-M3 n'a pas de FPU).
+
+### Étape 3 commencée : MP3 par Helix (23/11/2026, émulateur)
+
+`firmware/core1/helix/` (RealNetworks, licence RPSL : libre, incompatible avec la GPL), plus un
+bloc Cortex-M3 dans `assembly.h` et `c/mp3_reset.c` (remise à zéro après un saut). Autour,
+`core1/src/mp3.rs` : étiquette ID3v2, en-tête Xing/Info ou VBRI, durée, débit moyen, saut par
+la table Xing ou en proportion, mono recopié des deux côtés. Code du cœur 1 : 48 Ko. Pour le
+loger, la zone des décodeurs commence à `0x190000` au lieu de `0x200000` (1 088 Ko, toujours
+hors de la section firmware déclarée par l'en-tête, qui finit à `0x185BBC`).
+
+Fidélité par rapport à ffmpeg, sortie des DAC dans l'émulateur, 20 s :
+
+| Fichier | Décodeur d'origine | Helix |
+|---|---|---|
+| CBR 128 kbit/s, sans Xing | 62,1 dB | 87,5 dB (écart max 1) |
+| VBR LAME (Xing) | 62,3 dB | 87,9 dB |
+| mono 44,1 kHz 64 kbit/s | 63,5 dB | 87,1 dB |
+| vrai fichier 320 kbit/s, pochette | 61,0 dB | 82,2 dB |
+
+Écrans identiques à ceux du décodeur d'origine (durée, débit moyen VBR, position). Ouvert :
+après un saut en avant (Moins maintenu 2 s), on arrive au même endroit que l'origine en VBR
+(16,45 s contre 16,24 s), mais bien plus loin en CBR (16,5 s contre 8,5 s). Le 22,05 kHz n'est
+joué par aucun des deux décodeurs : notre cœur 0 n'accepte que 44,1 kHz et plus (`stream.rs`,
+`fn rate`). Pas encore de suppression du délai de l'encodeur (enchaînement sans blanc).
+
+## 11. Notre propre échange entre les cœurs (conception, 23/11/2026)
+
+Demande : ne plus imiter le protocole des décodeurs d'origine pour notre programme du cœur 1,
+et faire remplir l'anneau du son par le cœur 1, pour décharger la RAM et le temps du cœur 0.
+
+### Ce que coûte le protocole d'origine
+
+- Un seul emplacement par canal de mailbox : d'où l'attente de 2 ms avant chaque `DECODE`
+  (`DECODE_QUIET_MS`), et des allers-retours pour chaque lecture de fichier.
+- Un bloc par échange : le cœur 1 décode puis attend, le cœur 0 recopie le son dans l'anneau
+  (et l'égalisait, jusqu'à l'étape 2).
+- Pas de lecture anticipée : le cœur 1 attend le stockage à chaque bloc.
+- Programme rechargé à chaque morceau (RAM remise à zéro) : rien ne survit d'une piste à
+  l'autre.
+
+### Faits qui guident la conception
+
+- L'anneau du son : 32 768 mots, **128 Ko** de la SRAM du cœur 0 (640 Ko en tout). Il sert
+  aussi de mémoire de travail à la médiathèque et à `ecritest` (`ring::scratch`).
+- RAM du cœur 1 : 384 Ko, à `0x01000000` pour les deux cœurs. Notre programme en prend ~120 Ko
+  (48 Ko de code, 70 Ko de données, la pile).
+- Le DMA principal lit la RAM du cœur 1 : l'origine y copie le son décodé par son canal 0.
+  Le canal 5 (vers l'I2S, handshake n° 2) peut donc lire un anneau placé là.
+- Le cœur 1 a son propre DMA (DMA 2, `0x01070000`, IRQ 40). S'il a le handshake de l'I2S, le
+  cœur 1 pourrait tenir la sortie seul : **non vérifié**.
+
+### Proposition
+
+**Mémoire partagée dans la RAM du cœur 1**, décrite par un bloc d'en-tête à une adresse fixe
+(magique, version, adresses et tailles des zones), pour que le cœur 0 n'ait aucune adresse
+codée en dur :
+
+| Zone | Taille | Écrit par | Lu par |
+|---|---|---|---|
+| anneau du son (mots 32 bits, G puis D) | 128 Ko | cœur 1 | DMA vers l'I2S |
+| tampon du fichier (anneau d'octets) | 32 Ko | cœur 0 | cœur 1 |
+| état : position, durée, débit, fréquence, bits, fin, erreur | < 64 o | cœur 1 | cœur 0 |
+| file de commandes : ouvrir, saut, pause, égaliseur, volume, arrêt | < 256 o | cœur 0 | cœur 1 |
+
+Les index de lecture et d'écriture de chaque anneau vivent dans l'en-tête, chacun écrit par
+un seul cœur : pas de verrou. La mailbox ne sert plus que de sonnette (« il y a du nouveau »).
+
+**Rôles :**
+- Cœur 0 : l'interface et les fichiers. Il remplit le tampon du fichier par grosses lectures
+  (16 secteurs d'une commande), pousse les commandes, lit l'état pour l'affichage, et relance
+  le DMA de l'I2S sur la partie prête de l'anneau (quelques mots par interruption).
+- Cœur 1 : décode, égalise, applique le volume numérique, écrit l'anneau, signale la fin.
+
+**Programme résident** : chargé une fois, il sert tous nos formats ; l'anneau survit au
+changement de morceau (base de l'enchaînement sans blanc). Un format encore servi par un
+décodeur d'origine décharge notre programme et reprend l'ancien chemin, anneau du cœur 0
+compris, jusqu'à son remplacement.
+
+### Étapes, chacune vérifiable
+
+1. **En-tête et commandes** : notre programme parle la nouvelle API, l'anneau reste côté
+   cœur 0 (le cœur 0 recopie encore). Son comparé octet par octet au chemin actuel (WAV, MP3).
+2. **Anneau dans la RAM du cœur 1**, DMA de l'I2S pointé dessus. Émulateur, puis vrai lecteur
+   (le DMA lit-il la RAM du cœur 1 au rythme voulu, sans gêner le cœur 1 ?).
+3. **Programme résident** et changement de morceau sans recharger ; saut et pause par
+   commande.
+4. **Mesure sur le vrai lecteur** : charge des deux cœurs, avant et après.
+5. **Mémoire du cœur 0** : la médiathèque reçoit sa propre zone (ou emprunte la RAM du
+   cœur 1 hors lecture) ; les 128 Ko de l'anneau ne sont rendus qu'une fois le dernier
+   décodeur d'origine remplacé.
+6. Plus tard, à essayer : DMA 2 du cœur 1 vers l'I2S, pour que le cœur 0 ne touche plus du
+   tout au son.
+
+### Étape 1 faite dans l'émulateur (23/11/2026)
+
+`engine/codecs/core1_api.rs` (compilé par les deux programmes) : en-tête de mots à
+`0x01038000`, anneau du son de 64 Ko à `0x01039000`, tampon du fichier de 64 Ko à
+`0x01049000`. Les données du cœur 1 passent de 256 à 96 Ko (pile en haut, à `0x01038000`).
+Commandes : `OPEN` (état `OPENED`, rien n'est décodé), `EQUALIZER`, `PLAY`, `SEEK`, `STOP`.
+L'égaliseur arrive donc avant le premier bloc. Côté cœur 0, `engine/codecs/ours.rs`
+(`OurCodec`, mêmes fonctions que `StockCodec`, `Source::Ours` dans `stream.rs`) remplit le
+tampon par lectures de 16 secteurs au plus, quand 8 Ko au moins sont libres. Il recopie le son
+dans son propre anneau, et le DMA reste sur cet anneau jusqu'à l'étape 2. `stock.rs` a
+retrouvé son état d'avant (plus de canal 3).
+
+Vérifié, sortie des DAC : WAV identique au fichier ; WAV avec égaliseur identique au chemin
+du cœur 0, dès le premier bloc ; quatre MP3 (CBR, VBR, mono, vrai fichier) identiques au bit
+près à l'ancien échange. Sauts : mêmes arrivées qu'avant. L'écart avec l'origine en CBR vaut
+un pas d'avance rapide (8 s, `SEEK_STEP_MS`), comme entre CBR et VBR chez l'origine : c'est le
+nombre de répétitions de l'appui long qui varie, pas le décodeur. Reste à mesurer sur le vrai
+lecteur. Le cœur 1 tourne en boucle sans dormir quand il n'a rien à faire : à revoir à
+l'étape 4 (consommation).
+
+### Décidé (23/11/2026)
+
+- **Anneau du son réduit (32 à 64 Ko), réserve surtout en octets compressés** (tampon du
+  fichier de 64 Ko et plus). Raisons : 32 Ko de son décodé à 44,1 kHz ne durent que 0,09 s,
+  contre 0,8 s pour du MP3 à 320 kbit/s. Tout réglage appliqué avant l'anneau s'entend avec
+  le retard de l'anneau, et la RAM du cœur 1 doit garder de la place pour les décodeurs à
+  venir. Tailles finales réglées par la mesure sur le vrai lecteur (étape 4).
+- **Le volume réglé par l'utilisateur reste dans les DAC** (immédiat, sans délai d'anneau). Le
+  cœur 1 aura un gain numérique réservé aux fondus (pause, saut, changement de morceau), au
+  ReplayGain et, si nécessaire, au Bluetooth, dont le son ne passe pas par les DAC.

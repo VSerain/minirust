@@ -114,6 +114,19 @@ impl Equalizer {
     }
 }
 
+impl Equalizer {
+    /// Gain et filtres : ce que le cœur 0 envoie au cœur 1, qui n'a pas les tables.
+    pub fn parts(&self) -> (i32, [Section; SECTIONS]) {
+        (self.gain, self.sections)
+    }
+
+    /// Égaliseur fait de `parts`, mémoire des filtres à zéro (côté cœur 1).
+    #[allow(dead_code)]
+    pub fn from_parts(gain: i32, sections: [Section; SECTIONS]) -> Equalizer {
+        Equalizer { gain, sections, history: Default::default() }
+    }
+}
+
 /// Trames filtrées d'un coup : 512 octets de pile par voie.
 const BLOCK: usize = 128;
 

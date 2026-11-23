@@ -7,6 +7,8 @@ use super::{feeder, health};
 use super::sink::Sink;
 use super::wav_source::WavSource;
 use crate::engine::codecs::format::Format;
+use crate::engine::codecs::modules;
+use crate::engine::codecs::ours::OurCodec;
 use crate::engine::codecs::stock::StockCodec;
 use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::storage::file::File;
@@ -24,12 +26,16 @@ const MILLISECONDS: u64 = 1000;
 enum Source {
     Wav(WavSource),
     Codec(StockCodec),
+    /// Notre programme du cœur 1 : il décode et égalise.
+    Ours(OurCodec),
 }
 
 impl Source {
     fn open(entry: &Entry, volume: &mut Volume) -> Option<Source> {
         let mut file = File::new(entry);
         match Format::detect(entry, &mut file, volume)? {
+            // Formats confiés à notre programme du cœur 1 (`coeur1 wav|mp3 on`).
+            format if modules::is_ours(format) => OurCodec::open(format, file, volume).map(Source::Ours),
             // Notre lecteur WAV s'arrête au 16 bits stéréo : le reste passe par le décodeur.
             Format::Wav => WavSource::open(file, volume).map(Source::Wav).or_else(|| {
                 StockCodec::open(Format::Wav, File::new(entry), volume).map(Source::Codec)
@@ -42,6 +48,7 @@ impl Source {
         match self {
             Source::Wav(source) => source.hertz(),
             Source::Codec(source) => source.hertz(),
+            Source::Ours(source) => source.hertz(),
         }
     }
 
@@ -49,6 +56,7 @@ impl Source {
         match self {
             Source::Wav(source) => source.duration_ms(),
             Source::Codec(source) => source.duration_ms(),
+            Source::Ours(source) => source.duration_ms(),
         }
     }
 
@@ -56,6 +64,7 @@ impl Source {
         match self {
             Source::Wav(source) => source.pump(volume, sink),
             Source::Codec(source) => source.pump(volume, sink),
+            Source::Ours(source) => source.pump(volume, sink),
         }
     }
 
@@ -63,6 +72,7 @@ impl Source {
         match self {
             Source::Wav(source) => source.finished(),
             Source::Codec(source) => source.finished(),
+            Source::Ours(source) => source.finished(),
         }
     }
 
@@ -71,6 +81,7 @@ impl Source {
         match self {
             Source::Wav(source) => source.busy(sink),
             Source::Codec(source) => source.busy(sink),
+            Source::Ours(source) => source.busy(sink),
         }
     }
 
@@ -79,12 +90,15 @@ impl Source {
         match self {
             Source::Wav(source) => source.busy(sink),
             Source::Codec(source) => source.needs_core0(sink),
+            Source::Ours(source) => source.needs_core0(sink),
         }
     }
 
     fn stop(&self) {
-        if let Source::Codec(source) = self {
-            source.stop();
+        match self {
+            Source::Codec(source) => source.stop(),
+            Source::Ours(source) => source.stop(),
+            Source::Wav(_) => {}
         }
     }
 
@@ -92,6 +106,7 @@ impl Source {
         match self {
             Source::Wav(source) => source.seek(position_ms),
             Source::Codec(source) => source.seek(position_ms),
+            Source::Ours(source) => source.seek(position_ms),
         }
     }
 }
@@ -156,9 +171,10 @@ impl Stream {
         trace::step("FREQUENCE DES DAC");
         output::set_rate(rate);
         trace::step("SORTIE PRETE");
-        let mut sink = Sink::default();
-        sink.set_equalizer(Equalizer::new(settings.get(Choice::Equalizer), source.hertz(), &settings.custom_eq));
-        Some(Stream { source, sink, start_ms: 0, flowing: false, has_flowed: false, report_at: clock::now_ms(), report_played: 0, report_dma: 0, report_mailbox: 0, busy_ms: 0, reports: 0, last_pump_at: clock::now_ms(), longest_gap_ms: 0 })
+        let sink = Sink::default();
+        let mut stream = Stream { source, sink, start_ms: 0, flowing: false, has_flowed: false, report_at: clock::now_ms(), report_played: 0, report_dma: 0, report_mailbox: 0, busy_ms: 0, reports: 0, last_pump_at: clock::now_ms(), longest_gap_ms: 0 };
+        stream.set_equalizer(settings.get(Choice::Equalizer), &settings.custom_eq);
+        Some(stream)
     }
 
     /// Version `etapes` : toutes les deux secondes environ, « J C A % E G » : trames jouées
@@ -305,6 +321,7 @@ impl Stream {
         match &self.source {
             Source::Wav(_) => WAV_BITS,
             Source::Codec(source) => source.bits(),
+            Source::Ours(source) => source.bits(),
         }
     }
 
@@ -312,6 +329,7 @@ impl Stream {
         match &self.source {
             Source::Wav(_) => Format::Wav,
             Source::Codec(source) => source.format(),
+            Source::Ours(source) => source.format(),
         }
     }
 
@@ -328,12 +346,19 @@ impl Stream {
         match &self.source {
             Source::Wav(source) => source.hertz() * WAV_BITS * WAV_CHANNELS / KILO,
             Source::Codec(source) => source.bitrate(),
+            Source::Ours(source) => source.bitrate(),
         }
     }
 
     /// Change l'égaliseur du morceau en cours.
     pub fn set_equalizer(&mut self, preset: usize, bands: &[i8; EQ_BANDS]) {
-        let hertz = self.source.hertz();
-        self.sink.set_equalizer(Equalizer::new(preset, hertz, bands));
+        let equalizer = Equalizer::new(preset, self.source.hertz(), bands);
+        // Notre programme du cœur 1 égalise lui-même : le cœur 0 n'a plus qu'à recopier.
+        if let Source::Ours(codec) = &mut self.source {
+            codec.set_equalizer(equalizer.as_ref());
+            self.sink.set_equalizer(None);
+            return;
+        }
+        self.sink.set_equalizer(equalizer);
     }
 }

@@ -2,12 +2,13 @@
 //!
 //! `tools/pack_firmware.py` copie les modules du firmware officiel dans notre
 //! image : un secteur d'annuaire, puis le code et les données de chaque décodeur.
+use super::format::Format;
 use crate::engine::trace;
 use echo_sdk::core1;
 use echo_sdk::mmc::{Host, EMMC, SECTOR};
 
 const FIRMWARE_LBA: u32 = 0x2000;
-const DIRECTORY_OFFSET: u32 = 0x20_0000;
+const DIRECTORY_OFFSET: u32 = 0x19_0000;
 const DIRECTORY_LBA: u32 = FIRMWARE_LBA + DIRECTORY_OFFSET / SECTOR as u32;
 const MAGIC: &[u8] = b"ECOD";
 const HEADER_BYTES: usize = 16;
@@ -76,6 +77,32 @@ fn copy(host: &Host, offset: u32, length: u32, target: u32) -> bool {
         done += count;
     }
     true
+}
+
+/// Notre programme du cœur 1 (`firmware/core1`), rangé par `pack_firmware.py` sous ce numéro.
+pub const CORE1_PROGRAM: u32 = 11;
+
+/// Formats confiés à notre programme du cœur 1 plutôt qu'au décodeur d'origine (un bit par
+/// numéro d'origine). Version `etapes` : commande `coeur1`, le temps de le valider.
+/// Les fonctions `coeur1_wav` et `coeur1_mp3` (essais dans l'émulateur, sans console) partent
+/// avec ce format confié.
+static OURS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(
+    if cfg!(feature = "coeur1_wav") { 1 << 3 } else { 0 } | if cfg!(feature = "coeur1_mp3") { 1 << 0 } else { 0 },
+);
+
+#[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+pub fn set_ours(format: Format, ours: bool) {
+    let bit = 1 << format.stock_id();
+    if ours {
+        OURS.fetch_or(bit, core::sync::atomic::Ordering::Relaxed);
+    } else {
+        OURS.fetch_and(!bit, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Vrai si `format` passe par notre programme du cœur 1.
+pub fn is_ours(format: Format) -> bool {
+    OURS.load(core::sync::atomic::Ordering::Relaxed) & 1 << format.stock_id() != 0
 }
 
 /// Copie le décodeur `id` dans la RAM du cœur 1, qui doit être à l'arrêt.
