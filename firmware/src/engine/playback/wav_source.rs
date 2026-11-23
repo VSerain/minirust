@@ -53,8 +53,12 @@ impl WavSource {
             return;
         }
         let mut sector = [0u8; SECTOR];
-        let wanted = (self.remaining as usize).min(SECTOR);
-        let count = self.file.read(CURSOR, volume, sector.as_mut_ptr(), wanted);
+        // Trames entières, quitte à lire sur deux secteurs : `read` s'arrête au bout du secteur,
+        // et un son qui ne commence pas sur un multiple de 4 (246 chez ffmpeg) y coupait une
+        // trame en deux. Les 2 octets restants étaient perdus, gauche et droite inversées
+        // ensuite (émulateur, 23/11/2026).
+        let wanted = (self.remaining as usize).min(SECTOR) & !(BYTES_PER_FRAME as usize - 1);
+        let count = self.file.read_all(CURSOR, volume, &mut sector[..wanted]);
         if count == 0 {
             self.remaining = 0;
             return;
