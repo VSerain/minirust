@@ -190,9 +190,9 @@ struct Surface {
     next_y: u16,
     /// Partie visible de la fenêtre (fenêtre ∩ découpe).
     visible: Rect,
-    /// Bande en mémoire qui reçoit les pixels au lieu de l'écran, et sa première ligne.
+    /// Bande en mémoire qui reçoit les pixels au lieu de l'écran, et la zone qu'elle couvre.
     band: *mut u16,
-    band_top: u16,
+    band_area: Rect,
 }
 
 static mut SURFACE: Surface = Surface {
@@ -203,7 +203,7 @@ static mut SURFACE: Surface = Surface {
     next_y: 0,
     visible: Rect::SCREEN,
     band: core::ptr::null_mut(),
-    band_top: 0,
+    band_area: Rect::SCREEN,
 };
 
 #[inline(always)]
@@ -214,8 +214,13 @@ fn surface() -> &'static mut Surface {
 /// Restreint le dessin à `clip`, ou le libère (`None`). Une bande de capture reste active.
 pub fn set_clip(clip: Option<Rect>) {
     let s = surface();
-    s.clipped = clip.is_some() || !s.band.is_null();
+    let banded = !s.band.is_null();
+    s.clipped = clip.is_some() || banded;
     s.clip = clip.unwrap_or(Rect::SCREEN);
+    // Jamais au-delà de la bande : on écrirait hors du tampon.
+    if banded {
+        s.clip = s.clip.intersect(s.band_area);
+    }
 }
 
 /// Zone de découpe en cours, s'il y en a une.
@@ -240,11 +245,31 @@ pub fn visible_rows(y: u16, height: u16) -> (u16, u16) {
 /// au lieu de l'écran, jusqu'à `end_capture` : sert à relire une image que l'écran, lui,
 /// ne rend pas.
 pub fn capture_into(band: &mut [u16], top: u16) {
+    draw_into(band, Rect::new(0, top, WIDTH, (band.len() / WIDTH as usize) as u16));
+}
+
+/// Dessine dans `band` au lieu de l'écran, jusqu'à `end_capture` : `band` reçoit la zone
+/// `area` ligne par ligne (`area.width * area.height` pixels au moins). Sert à composer une
+/// zone en mémoire avant de l'envoyer d'un coup (`send`), sans que l'écran montre les
+/// couches intermédiaires.
+pub fn draw_into(band: &mut [u16], area: Rect) {
+    assert!(band.len() >= area.width as usize * area.height as usize);
     let s = surface();
     s.band = band.as_mut_ptr();
-    s.band_top = top;
+    s.band_area = area;
     s.clipped = true;
-    s.clip = Rect::new(0, top, WIDTH, (band.len() / WIDTH as usize) as u16);
+    s.clip = area;
+}
+
+/// Envoie à l'écran une zone composée en mémoire (`draw_into`), déjà assombrie s'il le fallait.
+pub fn send(area: Rect, pixels: &[u16]) {
+    if area.is_empty() {
+        return;
+    }
+    panel_window(area.x, area.y, area.width, area.height);
+    for &color in &pixels[..area.width as usize * area.height as usize] {
+        reg::write(DATA, color as u32);
+    }
 }
 
 pub fn end_capture() {
@@ -329,7 +354,8 @@ fn clipped_pixel(s: &mut Surface, color: u16) {
     if s.band.is_null() {
         reg::write(DATA, color as u32);
     } else {
-        let at = (y - s.band_top) as usize * WIDTH as usize + x as usize;
+        let b = s.band_area;
+        let at = (y - b.y) as usize * b.width as usize + (x - b.x) as usize;
         unsafe { s.band.add(at).write(color) };
     }
 }

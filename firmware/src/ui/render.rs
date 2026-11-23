@@ -4,11 +4,15 @@
 //! le dessus. Un composant ne dessine jamais de lui-même quand son état change : il signale
 //! la zone à refaire (`Dirty::add`), et le moteur la redessine (`render`) en demandant à
 //! chaque composant qui la touche de se dessiner, sous une découpe qui ne laisse passer que
-//! cette zone (`display::set_clip`). Le fond se redessine ainsi par morceaux, sans tampon
-//! d'image : l'écran garde lui-même son image.
+//! cette zone. Le fond se redessine ainsi par morceaux, sans image entière en mémoire :
+//! l'écran garde lui-même son image.
 //!
-//! En version `etapes`, la même mécanique sert la capture d'écran (`capture`) : l'écran est
-//! redessiné bande par bande dans un tampon au lieu de la dalle, et part sur le port série.
+//! Contre le scintillement, une zone n'est pas dessinée couche après couche sur la dalle (le
+//! fond seul y apparaîtrait un instant sous un texte ou un chiffre qui change) : elle est
+//! composée par bandes dans un tampon de 10 Ko (`BAND`), puis envoyée d'un coup.
+//!
+//! En version `etapes`, le même tampon sert la capture d'écran (`capture`) : l'écran est
+//! redessiné bande par bande, et part sur le port série.
 use crate::resources::Pack;
 use echo_sdk::display::{self, Rect};
 
@@ -18,6 +22,15 @@ pub trait Component {
     fn area(&self) -> Rect;
     /// Se dessine en entier : le moteur se charge de ne laisser passer que la zone à refaire.
     fn draw(&self, pack: &mut Pack);
+}
+
+/// Pixels du tampon de composition : 16 lignes d'écran, 10 Ko.
+const BAND_PIXELS: usize = display::WIDTH as usize * 16;
+static mut BAND: [u16; BAND_PIXELS] = [0; BAND_PIXELS];
+
+fn band() -> &'static mut [u16; BAND_PIXELS] {
+    // Seuls `render` et `capture` s'en servent, jamais en même temps (une seule boucle).
+    unsafe { &mut *core::ptr::addr_of_mut!(BAND) }
 }
 
 /// Zones à redessiner au plus : au-delà, ou si elles se touchent, elles fusionnent.
@@ -91,11 +104,26 @@ pub fn render_all(screen: &dyn Layers, pack: &mut Pack) {
 /// Redessine les zones sales, puis les oublie.
 pub fn render(screen: &dyn Layers, dirty: &mut Dirty, pack: &mut Pack) {
     for rect in &dirty.rects[..dirty.len] {
-        display::set_clip(Some(*rect));
-        draw_area(screen, *rect, pack);
+        compose(screen, *rect, pack);
     }
-    display::set_clip(None);
     dirty.len = 0;
+}
+
+/// Compose `rect` en mémoire, autant de lignes à la fois que le tampon en tient, et
+/// l'envoie à l'écran bande après bande.
+fn compose(screen: &dyn Layers, rect: Rect, pack: &mut Pack) {
+    let band = band();
+    let rows_per_band = (BAND_PIXELS / rect.width as usize).max(1) as u16;
+    let mut top = rect.y;
+    while top < rect.bottom() {
+        let area = Rect::new(rect.x, top, rect.width, rows_per_band.min(rect.bottom() - top));
+        let pixels = &mut band[..area.width as usize * area.height as usize];
+        display::draw_into(pixels, area);
+        draw_area(screen, area, pack);
+        display::end_capture();
+        display::send(area, pixels);
+        top = area.bottom();
+    }
 }
 
 #[cfg(feature = "etapes")]
@@ -103,14 +131,13 @@ pub use capture::capture;
 
 #[cfg(feature = "etapes")]
 mod capture {
-    use super::{draw_area, Layers};
+    use super::{band, draw_area, Layers};
     use crate::resources::Pack;
     use echo_sdk::display::{self, Rect, HEIGHT, WIDTH};
     use echo_sdk::{clock, usb};
 
-    /// Lignes par bande : 10 Ko de tampon.
-    const BAND_ROWS: usize = 16;
-    static mut BAND: [u16; WIDTH as usize * BAND_ROWS] = [0; WIDTH as usize * BAND_ROWS];
+    /// Lignes par bande : tout le tampon de composition.
+    const BAND_ROWS: usize = super::BAND_PIXELS / WIDTH as usize;
     /// Le port série USB garde 4 Ko à envoyer : on lui donne la bande par morceaux.
     const CHUNK: usize = 512;
     const ROOM_WANTED: usize = 4096 - CHUNK;
@@ -120,7 +147,7 @@ mod capture {
     /// pixels RGB565 en petit-boutiste, ligne par ligne (`tools/capture.py` en fait une image).
     pub fn capture(screen: &dyn Layers, pack: &mut Pack) {
         usb::write(b"= capture 320 170\r\n");
-        let band = unsafe { &mut *core::ptr::addr_of_mut!(BAND) };
+        let band = band();
         let mut top = 0;
         while top < HEIGHT {
             let rows = (HEIGHT - top).min(BAND_ROWS as u16);
