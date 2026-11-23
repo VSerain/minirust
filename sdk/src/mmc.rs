@@ -390,10 +390,29 @@ impl Host {
 
     /// Écrit un secteur de 512 octets.
     pub fn write(&self, lba: u32, data: &[u8; SECTOR]) -> Result<(), Error> {
+        self.write_once(24, lba, data)
+    }
+
+    /// Écrit `data.len() / SECTOR` secteurs consécutifs d'une seule commande (CMD25, puis
+    /// CMD12) : la carte efface et programme d'un coup, bien plus vite qu'un CMD24 par secteur.
+    pub fn write_blocks(&self, lba: u32, data: &[u8]) -> Result<(), Error> {
+        if data.len() <= SECTOR {
+            return self.write_once(24, lba, &data[..SECTOR]);
+        }
+        let written = self.write_once(25, lba, data);
+        // La carte attend l'arrêt même après une erreur ; la commande suivante attendra
+        // qu'elle ait fini de programmer (`wait_idle`).
+        let stopped = self.command(12, 0, CMD_RESPONSE | CMD_CHECK_CRC | CMD_STOP_ABORT);
+        written.and(stopped.map(|_| ()))
+    }
+
+    fn write_once(&self, index: u32, lba: u32, data: &[u8]) -> Result<(), Error> {
         let b = self.base;
+        let bytes = data.len() / SECTOR * SECTOR;
+        let data = &data[..bytes];
         reg::write(b + BLKSIZ, SECTOR as u32);
-        reg::write(b + BYTCNT, SECTOR as u32);
-        self.command(24, self.address(lba), CMD_RESPONSE | CMD_DATA | CMD_WRITE)?;
+        reg::write(b + BYTCNT, bytes as u32);
+        self.command(index, self.address(lba), CMD_RESPONSE | CMD_DATA | CMD_WRITE)?;
         for w in data.chunks_exact(4) {
             // La FIFO est plus petite qu'un secteur : on suit le rythme de la carte.
             for _ in 0..POLL_LIMIT {
@@ -407,7 +426,7 @@ impl Host {
         if wait_for(|| reg::read(b + RINTSTS) & INT_DATA_OVER != 0) {
             Ok(())
         } else {
-            Err(note_failure(WRITE_DATA_STAGE | 24, Error::Timeout))
+            Err(note_failure(WRITE_DATA_STAGE | index, Error::Timeout))
         }
     }
 

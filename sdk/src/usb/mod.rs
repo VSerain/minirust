@@ -1,4 +1,5 @@
-//! Prise USB : présence du câble, et port série USB (CDC ACM) pour le diagnostic.
+//! Prise USB : présence du câble, stockage de masse (`storage`), et port série USB (CDC ACM)
+//! pour le diagnostic.
 //!
 //! Le contrôleur est un Synopsys DWC2 en mode périphérique, à `0x60080000`. On s'en sert sans
 //! son DMA ni ses interruptions : `poll`, appelé souvent, traite ce qui est arrivé et envoie
@@ -8,6 +9,13 @@
 //! resets, PHY dans le GRF, puis le cœur du contrôleur. Points 1 IN et 1 OUT en bulk 512
 //! octets comme l'origine (dont les FIFO par défaut suffisent), point 2 IN pour la ligne
 //! série, jamais utilisé.
+//!
+//! Deux présentations, jamais ensemble : le contrôleur n'a que deux points IN en plus du point
+//! 0 (`GHWCFG4` du vrai lecteur : `0x09E04061`), et le port série les prend. Port série pour le
+//! diagnostic (version `etapes`), ou stockage de masse sur le point 1 comme l'origine.
+//! Essayé ensemble (stockage sur le point 3) : le PC n'en recevait jamais de réponse.
+pub mod storage;
+
 use crate::{clock, reg};
 
 const STATUS: u32 = 0x5001_00E8;
@@ -122,9 +130,15 @@ const NOTIFY_SIZE: u32 = 8;
 // ---- Descripteurs ----
 
 /// Identifiant de test de pid.codes (logiciel libre, usage privé).
-const DEVICE: [u8; 18] = [18, 1, 0x00, 0x02, 0x02, 0, 0, EP0_SIZE as u8, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 1, 2, 0, 1];
-const CONFIGURATION: [u8; 67] = [
-    9, 2, 67, 0, 2, 1, 0, 0x80, 50, // configuration : 2 interfaces, 100 mA
+const fn device(class: [u8; 3]) -> [u8; 18] {
+    [18, 1, 0x00, 0x02, class[0], class[1], class[2], EP0_SIZE as u8, 0x09, 0x12, 0x01, 0x00, 0x00, 0x01, 1, 2, 3, 1]
+}
+/// Port série : classe communication. Stockage : la classe est dans l'interface.
+const DEVICE_SERIAL: [u8; 18] = device([0x02, 0, 0]);
+const DEVICE_STORAGE: [u8; 18] = device([0, 0, 0]);
+
+/// Interfaces 0 et 1 du port série (CDC ACM).
+const SERIAL_INTERFACES: [u8; 58] = [
     9, 4, 0, 0, 1, 0x02, 0x02, 0x01, 0, // interface 0 : communication, ACM, AT
     5, 0x24, 0x00, 0x10, 0x01, // en-tête CDC 1.10
     5, 0x24, 0x01, 0x00, 1, // gestion d'appel
@@ -135,11 +149,58 @@ const CONFIGURATION: [u8; 67] = [
     7, 5, DATA_EP as u8, BULK as u8, 0x00, 0x02, 0, // bulk OUT 512
     7, 5, 0x80 | DATA_EP as u8, BULK as u8, 0x00, 0x02, 0, // bulk IN 512
 ];
+/// Interface de stockage de masse : SCSI, Bulk-Only, points bulk 512 octets.
+const fn storage_interface(number: u8) -> [u8; 23] {
+    let ep = storage::EP as u8;
+    [9, 4, number, 0, 2, 0x08, 0x06, 0x50, 0, 7, 5, ep, BULK as u8, 0x00, 0x02, 0, 7, 5, 0x80 | ep, BULK as u8, 0x00, 0x02, 0]
+}
+
+/// En-tête de configuration (500 mA) suivi de morceaux de descripteurs.
+const fn configuration<const N: usize>(interfaces: u8, parts: [&[u8]; 3]) -> [u8; N] {
+    let mut out = [0u8; N];
+    let header = [9, 2, N as u8, (N >> 8) as u8, interfaces, 1, 0, 0x80, 250];
+    let mut at = 0;
+    while at < 9 {
+        out[at] = header[at];
+        at += 1;
+    }
+    let mut part = 0;
+    while part < parts.len() {
+        let mut i = 0;
+        while i < parts[part].len() {
+            out[at] = parts[part][i];
+            at += 1;
+            i += 1;
+        }
+        part += 1;
+    }
+    assert!(at == N);
+    out
+}
+const CONFIGURATION_SERIAL: [u8; 67] = configuration(2, [&SERIAL_INTERFACES, &[], &[]]);
+const CONFIGURATION_STORAGE: [u8; 32] = configuration(1, [&storage_interface(0), &[], &[]]);
+
+/// Ce que le lecteur présente au PC.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Port série (version `etapes`, la console).
+    Serial,
+    /// Stockage de masse (dépôt de fichiers).
+    Storage,
+}
+
 const LANGUAGES: [u8; 4] = [4, 3, 0x09, 0x04];
 const MANUFACTURER: &str = "emulateur_echo_mini";
-const PRODUCT: &str = "Echo Mini diagnostic";
+const PRODUCT: &str = "Echo Mini";
+/// Le stockage de masse veut un numéro de série (12 caractères au moins).
+const SERIAL_NUMBER: &str = "ECHOMINI0001";
 
 const GET_STATUS: u8 = 0;
+const CLEAR_FEATURE: u8 = 1;
+const SET_INTERFACE: u8 = 0x0B;
+/// Requêtes de la classe stockage : nombre de supports moins un, et remise à zéro.
+const GET_MAX_LUN: u8 = 0xFE;
+const STORAGE_RESET: u8 = 0xFF;
 const SET_ADDRESS: u8 = 5;
 const GET_DESCRIPTOR: u8 = 6;
 const GET_CONFIGURATION: u8 = 8;
@@ -160,6 +221,7 @@ const IN_BYTES: usize = 2 * BULK_SIZE;
 
 struct Serial {
     started: bool,
+    mode: Mode,
     configured: bool,
     /// Le PC a ouvert le port (DTR) : avant, ce qui part se perdrait.
     open: bool,
@@ -175,6 +237,10 @@ struct Serial {
     /// Venus du PC, pas encore lus.
     input: [u8; IN_BYTES],
     input_len: usize,
+    /// Le point OUT des données attend un paquet. Suivi ici, pas lu dans `DOEPCTL` : après le
+    /// disque (même point 1) puis un reset, le bit d'activation y restait, le point répondait
+    /// NAK à jamais, et la console devenait sourde.
+    data_out_armed: bool,
     lost: u32,
 }
 
@@ -184,6 +250,7 @@ const DEFAULT_LINE: [u8; 7] = [0x00, 0xC2, 0x01, 0x00, 0, 0, 8];
 /// Tout à zéro au départ : l'état va en .bss et ne grossit pas l'image.
 static mut SERIAL: Serial = Serial {
     started: false,
+    mode: Mode::Serial,
     configured: false,
     open: false,
     setup: [0; 8],
@@ -195,6 +262,7 @@ static mut SERIAL: Serial = Serial {
     sending: 0,
     input: [0; IN_BYTES],
     input_len: 0,
+    data_out_armed: false,
     lost: 0,
 };
 
@@ -210,8 +278,9 @@ fn wait_for(address: u32, mask: u32, set: bool) {
     }
 }
 
-/// Met le contrôleur en route et se présente au PC. À appeler une fois, câble branché.
-pub fn start() {
+/// Met le contrôleur en route et se présente au PC comme `mode`. À appeler une fois, câble
+/// branché.
+pub fn start(mode: Mode) {
     for (address, value) in GATE_OPEN {
         reg::write(address, value);
         clock::delay_us(GATE_SETTLE_US);
@@ -244,9 +313,37 @@ pub fn start() {
     reg::write(GINTMSK, 0);
     let s = serial();
     (s.started, s.configured, s.open, s.sending) = (true, false, false, 0);
+    s.mode = mode;
+    storage::reset();
     crate::clock::on_change(hold_for_clock_change, release_after_clock_change);
     s.line_coding = DEFAULT_LINE;
     reg::modify(DCTL, |v| v & !SOFT_DISCONNECT);
+}
+
+/// Temps débranché, pour que le PC voie partir l'appareil avant qu'il revienne.
+const REPLUG_MS: u32 = 300;
+
+/// Se présente de nouveau au PC, autrement : débranchement logiciel, puis retour sous `mode`.
+pub fn present(mode: Mode) {
+    let s = serial();
+    if !s.started {
+        return start(mode);
+    }
+    if s.mode == mode {
+        return;
+    }
+    reg::modify(DCTL, |v| v | SOFT_DISCONNECT);
+    clock::delay_ms(REPLUG_MS);
+    let s = serial();
+    (s.configured, s.open, s.sending) = (false, false, 0);
+    s.mode = mode;
+    storage::reset();
+    reg::modify(DCTL, |v| v & !SOFT_DISCONNECT);
+}
+
+/// Configuration matérielle du contrôleur (`GHWCFG2`, `GHWCFG4`) : nombre de points, FIFO…
+pub fn hardware() -> (u32, u32) {
+    (reg::read(BASE + 0x048), reg::read(BASE + 0x050))
 }
 
 fn flush() {
@@ -276,6 +373,16 @@ pub fn poll() {
     if !serial().started {
         return;
     }
+    // Câble retiré : le contrôleur s'arrête, et repartira de zéro (horloges, PHY, cœur) au
+    // prochain branchement, comme l'origine. Sans cela, rebranché, il ne répondait plus au PC
+    // (descripteur illisible, vrai lecteur).
+    if !cable() {
+        reg::modify(DCTL, |v| v | SOFT_DISCONNECT);
+        let s = serial();
+        (s.started, s.configured, s.open, s.sending) = (false, false, false, 0);
+        storage::reset();
+        return;
+    }
     let status = reg::read(GINTSTS);
     if status & USBRST != 0 {
         reg::write(GINTSTS, USBRST);
@@ -296,8 +403,14 @@ pub fn poll() {
         let flags = reg::read(diepint(n));
         reg::write(diepint(n), flags);
     }
-    send_pending();
-    rearm_data_out();
+    match serial().mode {
+        Mode::Serial => {
+            send_pending();
+            rearm_data_out();
+        }
+        Mode::Storage if serial().configured => storage::poll(),
+        Mode::Storage => {}
+    }
 }
 
 fn on_reset() {
@@ -306,7 +419,17 @@ fn on_reset() {
     s.open = false;
     s.sending = 0;
     reg::modify(DCFG, |v| v & !ADDRESS_MASK);
+    // Un point resté actif d'avant le reset ne recevrait plus rien : le PC réinitialise le
+    // lecteur quand une commande du disque tarde, et la console devenait sourde ensuite.
+    for ep in 1..=NOTIFY_EP {
+        for control in [diepctl(ep), doepctl(ep)] {
+            if reg::read(control) & EPENA != 0 {
+                reg::modify(control, |v| v | EPDIS | SNAK);
+            }
+        }
+    }
     flush();
+    storage::reset();
     for n in 0..=NOTIFY_EP {
         reg::write(diepint(n), u32::MAX);
         reg::write(doepint(n), u32::MAX);
@@ -346,6 +469,7 @@ fn hold_for_clock_change() {
             reg::write(diepint(ep), EP_DISABLED);
         }
     }
+    storage::packet_dropped();
     reg::write(GRSTCTL, FLUSH_ALL_TX);
     wait_for(GRSTCTL, 1 << 5, false);
     serial().sending = 0;
@@ -384,7 +508,9 @@ fn receive() {
             s.line_coding_coming = false;
             send_ep0(&[]);
         }
+        (OUT_DATA, storage::EP) if s.mode == Mode::Storage => storage::on_out(data),
         (OUT_DATA, DATA_EP) => {
+            s.data_out_armed = false;
             for b in data {
                 if s.input_len < IN_BYTES {
                     s.input[s.input_len] = *b;
@@ -405,10 +531,16 @@ fn send_ep0(data: &[u8]) {
 }
 
 fn write_fifo(ep: u32, data: &[u8]) {
-    for chunk in data.chunks(4) {
+    let fifo = FIFO + FIFO_STRIDE * ep;
+    let mut words = data.chunks_exact(4);
+    for word in &mut words {
+        reg::write(fifo, u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
+    }
+    let rest = words.remainder();
+    if !rest.is_empty() {
         let mut word = [0u8; 4];
-        word[..chunk.len()].copy_from_slice(chunk);
-        reg::write(FIFO + FIFO_STRIDE * ep, u32::from_le_bytes(word));
+        word[..rest.len()].copy_from_slice(rest);
+        reg::write(fifo, u32::from_le_bytes(word));
     }
 }
 
@@ -428,11 +560,18 @@ fn on_setup() {
         GET_DESCRIPTOR => {
             let mut text = [0u8; STRING_MAX];
             match ((value >> 8) as u8, value as u8) {
-                (DESCRIPTOR_DEVICE, _) => reply(&DEVICE),
-                (DESCRIPTOR_CONFIGURATION, _) => reply(&CONFIGURATION),
+                (DESCRIPTOR_DEVICE, _) => reply(match s.mode {
+                    Mode::Serial => &DEVICE_SERIAL,
+                    Mode::Storage => &DEVICE_STORAGE,
+                }),
+                (DESCRIPTOR_CONFIGURATION, _) => reply(match s.mode {
+                    Mode::Serial => &CONFIGURATION_SERIAL,
+                    Mode::Storage => &CONFIGURATION_STORAGE,
+                }),
                 (DESCRIPTOR_STRING, 0) => reply(&LANGUAGES),
                 (DESCRIPTOR_STRING, 1) => reply(string(MANUFACTURER, &mut text)),
                 (DESCRIPTOR_STRING, 2) => reply(string(PRODUCT, &mut text)),
+                (DESCRIPTOR_STRING, 3) => reply(string(SERIAL_NUMBER, &mut text)),
                 _ => stall_ep0(),
             }
         }
@@ -447,6 +586,19 @@ fn on_setup() {
         }
         GET_CONFIGURATION => reply(&[s.configured as u8]),
         GET_STATUS => reply(&[0, 0]),
+        // Le PC débloque un point (après une erreur) : on ne bloque jamais, il repart à DATA0.
+        CLEAR_FEATURE if setup[0] & 0x1F == 2 => {
+            let ep = setup[4] as u32 & 0xF;
+            let control = if setup[4] & 0x80 != 0 { diepctl(ep) } else { doepctl(ep) };
+            reg::modify(control, |v| (v & !STALL) | SETD0PID);
+            send_ep0(&[]);
+        }
+        CLEAR_FEATURE | SET_INTERFACE => send_ep0(&[]),
+        GET_MAX_LUN if setup[0] & 0x60 == 0x20 => reply(&[storage::LUNS as u8 - 1]),
+        STORAGE_RESET if setup[0] & 0x60 == 0x20 => {
+            storage::reset();
+            send_ep0(&[]);
+        }
         SET_LINE_CODING => s.line_coding_coming = true,
         GET_LINE_CODING => reply(&s.line_coding.clone()),
         SET_CONTROL_LINE_STATE => {
@@ -484,18 +636,23 @@ fn configure() {
     let bulk = USB_ACTIVE | SETD0PID | BULK << TYPE_SHIFT | BULK_SIZE as u32;
     reg::write(diepctl(DATA_EP), bulk | SNAK);
     reg::write(doepctl(DATA_EP), bulk | SNAK);
-    reg::write(diepctl(NOTIFY_EP), USB_ACTIVE | SETD0PID | INTERRUPT << TYPE_SHIFT | NOTIFY_SIZE | SNAK);
     let s = serial();
+    if s.mode == Mode::Serial {
+        reg::write(diepctl(NOTIFY_EP), USB_ACTIVE | SETD0PID | INTERRUPT << TYPE_SHIFT | NOTIFY_SIZE | SNAK);
+    }
+    storage::reset();
     s.configured = true;
     s.sending = 0;
+    s.data_out_armed = false;
 }
 
 /// Le point OUT des données reste ouvert à un paquet tant qu'il reste de la place.
 fn rearm_data_out() {
     let s = serial();
-    if !s.configured || reg::read(doepctl(DATA_EP)) & EPENA != 0 || s.input_len + BULK_SIZE > IN_BYTES {
+    if !s.configured || s.data_out_armed || s.input_len + BULK_SIZE > IN_BYTES {
         return;
     }
+    s.data_out_armed = true;
     reg::write(doeptsiz(DATA_EP), 1 << PACKET_SHIFT | BULK_SIZE as u32);
     reg::modify(doepctl(DATA_EP), |v| v | EPENA | CNAK);
 }

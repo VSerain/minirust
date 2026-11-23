@@ -1,14 +1,15 @@
-//! Câble USB branché : choix du mode, puis écran d'attente jusqu'au débranchement.
+//! Câble USB branché : choix du mode, puis le lecteur se présente au PC comme un disque
+//! (stockage de masse, `echo_sdk::usb::storage`), jusqu'au débranchement ou à l'éjection.
 //!
-//! Le contrôleur USB n'est pas écrit. Dans l'émulateur, la page joue le rôle du PC : elle
-//! remplace le contenu de la mémoire interne pendant que le câble est branché.
+//! Pendant ce temps, seul le PC touche aux supports : la musique est arrêtée, et rien d'autre
+//! ne lit ni n'écrit les volumes. Ensuite, ils sont relus (le PC a pu tout changer).
 use crate::resources::{Image, Text};
 use crate::ui::components::{background, dialog, text};
 use crate::ui::context::Context;
 use crate::ui::theme;
 use echo_sdk::display::WIDTH;
 use echo_sdk::keys::Key;
-use echo_sdk::usb;
+use echo_sdk::{clock, usb};
 
 const CONNECTED: Text = Text(219);
 const EJECT_FIRST: Text = Text(220);
@@ -46,14 +47,53 @@ pub fn run(ctx: &mut Context) {
     if !choose_mode(ctx) {
         return;
     }
+    serve_files(ctx);
+}
+
+/// Temps passé à ne servir que l'USB entre deux tours des tâches : le transfert va plus vite.
+const USB_ONLY_MS: u32 = 20;
+
+/// Le lecteur est un disque pour le PC, jusqu'au débranchement ou à l'éjection de tous ses
+/// supports.
+fn serve_files(ctx: &mut Context) {
     ctx.player.stop();
     background::draw(&mut ctx.pack, Image::ListBackground);
     let (title, detail) = (ctx.text(CONNECTED), ctx.text(EJECT_FIRST));
     let color = theme::palette().text;
     text::draw_centered(0, WIDTH, TITLE_Y, title.as_slice(), color);
     text::draw_centered(0, WIDTH, DETAIL_Y, detail.as_slice(), color);
-    while usb::cable() {
+    let luns = ctx.drives.usb_luns();
+    // Version `etapes` : le port série laisse la place au disque le temps de la session (le
+    // contrôleur ne peut pas présenter les deux), et revient ensuite.
+    usb::present(usb::Mode::Storage);
+    // L'anneau du son, libre pendant la session (musique arrêtée), sert de tampon au disque,
+    // comme il sert déjà au scan de la médiathèque.
+    let buffer = unsafe { core::slice::from_raw_parts_mut(crate::engine::playback::ring::scratch(), crate::engine::playback::ring::CAPACITY_BYTES) };
+    usb::storage::attach(luns, buffer);
+    // Musique arrêtée, le cœur est redescendu à 96 MHz : la FIFO USB s'y remplissait à
+    // 3,5 Mo/s, et c'était le frein (vrai lecteur). Pleine vitesse le temps de la session.
+    let fast = echo_sdk::mmc::internal_is_sd_nand();
+    if fast {
+        clock::set_core_clock(&echo_sdk::board::CLOCK_232_MHZ);
+    }
+    ctx.stay_awake(true);
+    while usb::cable() && !usb::storage::all_ejected() {
+        let started = clock::now_ms();
+        while clock::now_ms().wrapping_sub(started) < USB_ONLY_MS {
+            usb::poll();
+        }
+        // Une copie peut durer : ni veille ni extinction automatique pendant ce temps.
+        ctx.note_activity();
         ctx.gesture();
     }
+    usb::storage::detach();
+    if fast {
+        clock::set_core_clock(&echo_sdk::board::CLOCK_96_MHZ);
+    }
+    // Câble retiré, le pilote s'est arrêté : la console repartira au prochain branchement.
+    if cfg!(feature = "etapes") && usb::cable() {
+        usb::present(usb::Mode::Serial);
+    }
+    ctx.stay_awake(false);
     ctx.storage_changed();
 }

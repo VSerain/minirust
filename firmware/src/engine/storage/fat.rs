@@ -18,7 +18,7 @@ use echo_sdk::mmc::{Host, SECTOR};
 /// Emplacement du MBR sur une carte SD.
 pub const CARD_MBR: u32 = 0;
 /// Type de système de fichiers écrit dans l'en-tête d'un volume FAT32.
-const FAT32_LABEL_AT: usize = 82;
+pub(super) const FAT32_LABEL_AT: usize = 82;
 const FSINFO_FREE: usize = 488;
 const FSINFO_UNKNOWN: u32 = 0xFFFF_FFFF;
 /// Entrée exFAT de la carte d'occupation des clusters.
@@ -36,8 +36,8 @@ pub const NAME_CHARS: usize = 96;
 const LONG_NAME_CHARS: usize = 260;
 const EXTENSION_CHARS: usize = 6;
 /// Signature d'un volume exFAT, à l'octet 3 de son en-tête.
-const EXFAT_LABEL: &[u8; 8] = b"EXFAT   ";
-const EXFAT_LABEL_AT: usize = 3;
+pub(super) const EXFAT_LABEL: &[u8; 8] = b"EXFAT   ";
+pub(super) const EXFAT_LABEL_AT: usize = 3;
 /// Bit de poids fort d'un numéro de cluster exFAT : fichier ou dossier d'un seul tenant.
 /// Le reste du firmware ne voit qu'un `u32`.
 pub const CONTIGUOUS: u32 = 1 << 31;

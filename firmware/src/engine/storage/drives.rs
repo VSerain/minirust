@@ -1,8 +1,32 @@
 //! Les deux supports du lecteur : mémoire interne et carte SD.
-use super::fat::{Entry, Volume, CARD_MBR};
+use super::fat::{Entry, Volume, CARD_MBR, EXFAT_LABEL, EXFAT_LABEL_AT, FAT32_LABEL_AT};
 use super::layout;
 use echo_sdk::clock;
-use echo_sdk::mmc::{self, Host, EMMC, SD};
+use echo_sdk::mmc::{self, Host, EMMC, SD, SECTOR};
+use echo_sdk::usb::storage::{Lun, LUNS};
+
+fn le32(b: &[u8]) -> u32 {
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+/// Un support vu par le PC : de son MBR (ou de l'en-tête de son volume, sans table de
+/// partitions) à la fin de son volume. Rien avant `first` n'est atteignable.
+fn usb_lun(host: Host, first: u32) -> Option<Lun> {
+    let mut s = [0u8; SECTOR];
+    host.read(first, &mut s).ok()?;
+    if s[510] != 0x55 || s[511] != 0xAA {
+        return None;
+    }
+    let sectors = if &s[FAT32_LABEL_AT..FAT32_LABEL_AT + 5] == b"FAT32" {
+        le32(&s[32..])
+    } else if &s[EXFAT_LABEL_AT..EXFAT_LABEL_AT + 8] == EXFAT_LABEL {
+        le32(&s[72..]).max(if le32(&s[76..]) != 0 { u32::MAX } else { 0 })
+    } else {
+        // Table de partitions : jusqu'à la fin de la dernière.
+        (0..4).map(|i| 0x1BE + 16 * i).filter(|at| s[at + 4] != 0).map(|at| le32(&s[at + 8..]).saturating_add(le32(&s[at + 12..]))).max()?
+    };
+    (sectors > 0).then_some(Lun { host, first, sectors })
+}
 
 const ENTRIES_PER_READ: usize = 8;
 const FNV_START: u32 = 0x811C_9DC5;
@@ -79,6 +103,14 @@ impl Drives {
         });
         let card = open_card();
         Drives { internal, card_failed: card.is_none() && mmc::card_present(), card, report: InternalReport { emmc, sd, kind } }
+    }
+
+    /// Les supports présentés au PC en stockage de masse : mémoire interne (seulement si l'IDB
+    /// dit où commence son volume : sinon on risquerait d'ouvrir la zone système), carte SD.
+    pub fn usb_luns(&mut self) -> [Option<Lun>; LUNS] {
+        let internal = (self.internal.is_some() && layout::system_mib().is_some()).then(|| usb_lun(Host { base: EMMC }, layout::mbr())).flatten();
+        let card = self.volume(Drive::Card).is_some().then(|| usb_lun(Host { base: SD }, CARD_MBR)).flatten();
+        [internal, card]
     }
 
     pub fn card_inserted(&self) -> bool {

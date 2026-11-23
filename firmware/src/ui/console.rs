@@ -28,7 +28,7 @@ const WORDS_PER_LINE: u32 = 8;
 /// Zone d'attente d'un firmware reçu : la RAM du cœur 1, arrêté pour l'occasion.
 const STAGING: u32 = core1::CODE;
 /// Tailles acceptées : le code tient dans sa zone (`firmware/link.x`), les données aussi.
-const MAX_CODE: u32 = 0x25000;
+const MAX_CODE: u32 = 0x29000;
 const MAX_DATA: u32 = 0x10000;
 /// Sans rien recevoir pendant ce temps, le chargement est abandonné.
 const LOAD_IDLE_MS: u32 = 3000;
@@ -133,6 +133,8 @@ pub fn poll(ctx: &mut Context) {
         *greeted = true;
         // Le temps depuis le démarrage montre qu'un firmware chargé par `charger` a bien pris.
         Reply::new().push(b"console prete, demarre depuis ").decimal(clock::now_ms()).push(b" ms, voir aide").send();
+        let (config2, config4) = usb::hardware();
+        Reply::new().push(b"usb GHWCFG2 ").hex(config2).push(b" GHWCFG4 ").hex(config4).send();
     }
     let mut bytes = [0u8; 64];
     let count = usb::read(&mut bytes);
@@ -213,6 +215,20 @@ fn run(ctx: &mut Context, line: &[u8]) {
         },
         b"etat" => state(ctx, &mut reply),
         // Garde l'écran allumé pendant un diagnostic (`ecran garde`), ou rend sa mise en veille.
+        // Ouvre l'écran USB (choix du mode, puis disque) au prochain passage sur l'accueil.
+        b"disque" => {
+            if first == Some(b"stats") {
+                // Où passe le temps des transferts (µs) : lecture du support / commandes READ,
+                // écriture du support / commandes WRITE.
+                let t = usb::storage::stats();
+                reply.push(b"lu ").decimal(t.read_bytes).push(b" o support ").decimal(t.media_read_us).push(b" us total ").decimal(t.read_us);
+                reply.push(b" us ecrit ").decimal(t.write_bytes).push(b" o support ").decimal(t.media_write_us).push(b" us total ").decimal(t.write_us).push(b" us");
+                reply.push(b" fifo ").decimal(t.fifo_us).push(b" us envois ").decimal(t.transfers);
+            } else {
+                ctx.request_usb();
+                reply.push(b"disque demande");
+            }
+        }
         b"ecran" => {
             match first {
                 Some(b"garde") => ctx.keep_screen_on(true),

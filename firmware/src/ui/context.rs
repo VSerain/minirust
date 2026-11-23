@@ -85,6 +85,10 @@ pub struct Context {
     keep_screen: bool,
     /// Version `etapes` : capture d'écran demandée par la console, à faire par l'écran.
     capture_request: bool,
+    /// Ne pas dormir entre deux tours (disque USB : le PC attend).
+    awake: bool,
+    /// Version `etapes` : la console demande l'écran USB (commande `disque`).
+    usb_request: bool,
 }
 
 /// Ce que fait `tick` : ce qui doit tourner même pendant un long travail (chargement d'un
@@ -134,6 +138,8 @@ impl Context {
             pocket_seek: None,
             keep_screen: false,
             capture_request: false,
+            awake: false,
+            usb_request: false,
             screen_on: true,
             last_input: now,
             last_use: now,
@@ -225,14 +231,26 @@ impl Context {
 
     /// Vrai une fois quand le câble USB vient d'être branché.
     pub fn usb_plugged(&mut self) -> bool {
-        // Version de diagnostic : pas d'écran USB, le câble porte le port série (`tick`).
+        // Version de diagnostic : le câble porte le port série (`tick`) ; l'écran USB s'ouvre
+        // sur demande de la console (`disque`).
         if cfg!(feature = "etapes") {
-            return false;
+            return core::mem::take(&mut self.usb_request);
         }
         let cable = usb::cable();
         let plugged = cable && !self.usb_cable;
         self.usb_cable = cable;
         plugged
+    }
+
+    /// Version `etapes` : ouvrir l'écran USB au prochain passage sur l'accueil.
+    #[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+    pub fn request_usb(&mut self) {
+        self.usb_request = true;
+    }
+
+    /// Ne plus dormir entre deux tours, ou de nouveau.
+    pub fn stay_awake(&mut self, awake: bool) {
+        self.awake = awake;
     }
 
     /// Après une session USB, le PC a pu tout changer : on relit les supports.
@@ -350,7 +368,7 @@ impl Context {
                 #[cfg(feature = "etapes")]
                 {
                     if usb::cable() && !usb::started() {
-                        usb::start();
+                        usb::start(usb::Mode::Serial);
                     }
                     usb::poll();
                     super::console::poll(self);
@@ -525,7 +543,7 @@ impl Context {
     pub fn gesture(&mut self) -> Option<Gesture> {
         self.run_tasks(Tasks::ALL);
         let Some(gesture) = self.pending_gesture.take() else {
-            if !self.player.is_busy() {
+            if !self.player.is_busy() && !self.awake {
                 self.exec.sleep();
             }
             return None;

@@ -667,6 +667,30 @@ la FIFO d'émission 0 (partagée, `TxFNum` = 0, comme l'origine) ; avec la FIFO 
 passait, puis 4 octets de déchets, puis plus rien. Dans l'autre sens, des commandes texte
 (`firmware/src/ui/console.rs`) : touches simulées, état, lecture et écriture de mots.
 
+**Configuration matérielle** (lue sur le vrai lecteur, 23/11/2026) : `GHWCFG2 = 0x0820CC42` (esclave
+seulement, sans DMA ; 3 points en plus du point 0), `GHWCFG3 = 0x01340480` (compteur d'octets de
+`DIEPTSIZ`/`DOEPTSIZ` sur **11 bits** : 2047 octets au plus par commande, paquets sur 4 bits),
+`GHWCFG4 = 0x09E04061` (FIFO d'émission **partagée** ; **3 points IN, point 0 compris**). File des
+requêtes d'émission : 2 paquets d'avance (`GNPTXSTS` bits 23:16). Conséquences vérifiées :
+- port série (données IN + notifications IN) et stockage de masse (IN) ne tiennent pas ensemble :
+  essayé avec le stockage sur le point 3, le PC n'en recevait aucune réponse et réinitialisait le
+  lecteur. Le firmware présente l'un **ou** l'autre (`usb::Mode`), le stockage sur le point 1 comme
+  l'origine ;
+- une commande IN de 4096 octets ne part pas : les envois sont coupés à 3 paquets (1536 octets) ;
+- câble retiré, le contrôleur doit être remis en route entièrement au branchement suivant (sinon
+  le PC ne lit plus le descripteur, erreur -110) ;
+- après un reset du bus, un point OUT pouvait rester « actif » sans plus rien recevoir : le pilote
+  suit lui-même l'armement de ses points.
+
+**Stockage de masse** (`sdk/src/usb/storage.rs`, écran « USB connecté ») : Bulk-Only, SCSI (INQUIRY,
+TEST UNIT READY, REQUEST SENSE, READ/WRITE(10), capacités, MODE SENSE, START STOP pour l'éjection),
+deux supports (LUN 0 mémoire interne à partir du MBR utilisateur, la zone système restant hors
+d'atteinte ; LUN 1 carte SD). Vu par Linux sur le vrai lecteur : deux disques amovibles, montés
+seuls. Le cœur passe à 232 MHz pendant la session : à 96 MHz, remplir la FIFO (un mot par µs)
+bridait tout à 2 Mo/s. Mesuré ensuite en lecture : 4,8 Mo/s (mémoire interne), 2,3 Mo/s (carte).
+L'anneau du son (128 Ko, libre musique arrêtée) sert de tampon : une commande à la carte par
+requête du PC (CMD18, CMD25 en écriture).
+
 **Charger un firmware sans flasher** (`tools/usb_load.py`, commande `charger`) : le code et
 les données arrivent dans la RAM du cœur 1 (arrêté, `core1::hold`), vérifiés par CRC-32,
 puis un bout de code indépendant de sa place, recopié à `0x0309F000`, les met à
