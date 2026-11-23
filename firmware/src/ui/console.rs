@@ -216,6 +216,44 @@ fn run(ctx: &mut Context, line: &[u8]) {
         b"etat" => state(ctx, &mut reply),
         // Garde l'écran allumé pendant un diagnostic (`ecran garde`), ou rend sa mise en veille.
         // Ouvre l'écran USB (choix du mode, puis disque) au prochain passage sur l'accueil.
+        // Lance un fichier : `joue S /Album/titre.flac` (carte) ou `joue I ...` (mémoire interne).
+        // Pour mesurer la charge des cœurs format par format.
+        b"joue" => {
+            let drive = match first {
+                Some(b"S") => Some(crate::engine::storage::drives::Drive::Card),
+                Some(b"I") => Some(crate::engine::storage::drives::Drive::Internal),
+                _ => None,
+            };
+            // Le chemin est le reste de la ligne, espaces compris.
+            let path = line.splitn(3, |b| *b == b' ').nth(2).unwrap_or(b"");
+            let track = drive.and_then(|drive| {
+                let volume = ctx.drives.volume(drive)?;
+                let root = volume.root();
+                crate::engine::library::m3u::resolve(volume, drive, root, path)
+            });
+            match track {
+                Some(track) => {
+                    ctx.player.clear_queue();
+                    ctx.player.enqueue(track);
+                    ctx.player.play_queue(&mut ctx.drives, &mut ctx.settings, crate::engine::storage::settings::Origin::Folder, 0);
+                    reply.push(b"joue");
+                }
+                None => {
+                    reply.push(b"joue S|I /chemin : introuvable");
+                }
+            }
+        }
+        // Préréglage d'égaliseur (numéro du menu), appliqué tout de suite.
+        b"eg" => match first.and_then(number) {
+            Some(preset) => {
+                ctx.settings.set(crate::engine::storage::settings::Choice::Equalizer, preset as usize);
+                ctx.player.apply_choice(crate::engine::storage::settings::Choice::Equalizer, &ctx.settings);
+                reply.push(b"eg ").decimal(preset);
+            }
+            None => {
+                reply.push(b"eg N");
+            }
+        },
         b"disque" => {
             if first == Some(b"stats") {
                 // Où passe le temps des transferts (µs) : lecture du support / commandes READ,

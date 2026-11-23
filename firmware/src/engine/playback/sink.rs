@@ -58,14 +58,7 @@ impl Sink {
                         pair[1] = frame & 0xFFFF_0000;
                     }
                 }
-                Some(equalizer) => {
-                    for (pair, &frame) in out.chunks_exact_mut(2).zip(input) {
-                        let left = equalizer.process(0, frame as i16 as i32);
-                        let right = equalizer.process(1, (frame >> 16) as i16 as i32);
-                        pair[0] = (left as u32) << SHIFT_16_BITS;
-                        pair[1] = (right as u32) << SHIFT_16_BITS;
-                    }
-                }
+                Some(equalizer) => equalizer.process_frames(input, out),
             }
             self.ring.commit(count * 2);
             done += count;

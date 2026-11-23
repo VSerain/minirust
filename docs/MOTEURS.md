@@ -226,3 +226,73 @@ essai sur le vrai lecteur par chargement USB.
 - **Premier écran porté : un écran simple** pour roder le moteur, l'horloge (plein écran,
   redessinée chaque seconde : elle éprouve les zones sales), puis l'écran de volume (superposé
   à un autre). L'écran de lecture viendra une fois le moteur rodé.
+
+## 10. Son sur le cœur 1 — mesures et conception proposée (23/11/2026)
+
+Demande : faire tout le traitement du son sur le cœur 1 (égaliseur, filtres…), avec un moteur
+d'exécution propre à ce cœur, en s'aidant de pilotes et décodeurs libres.
+
+### Mesures (vrai lecteur, cœur à 232 MHz, relevé `JCA%EG TLMD`, console `joue`, `eg`)
+
+| Format | Cœur 1 : décodage | Cœur 0 : son, sans égaliseur | avec égaliseur (préréglage 1) |
+|---|---|---|---|
+| MP3 320 kb/s, 44,1 kHz | ~8 % (77 × 2 ms / 2 s) | 1–2 % | 28 % |
+| FLAC 44,1 kHz / 16 bits | ~10 % (19 × 11 ms / 2 s) | 5 % | 31 % |
+| FLAC 48 kHz / 16 bits | ~11 % (21 × 11 ms / 2 s) | 5 % | 34 % |
+
+- Le cœur 1 est libre ~90 % du temps : il a toute la place pour le traitement du son.
+- L'égaliseur coûte ~27 points du cœur 0. Le calcul seul (5 filtres en cloche par voie,
+  multiplications 64 bits matérielles `SMLAL`, vérifié au désassemblage) devrait en coûter ~8 :
+  le reste vient de l'appel échantillon par échantillon (`Sink::push_16`, passage dans l'anneau
+  à chaque trame). C'est lui qui oblige à jouer à 232 MHz : à 96 MHz il prendrait ~70 % du cœur.
+- Pas de FLAC haute résolution dans la bibliothèque : 24 bits / 96 kHz reste à mesurer avec un
+  fichier d'essai.
+
+### Ce qui contraint
+
+- Le cœur 1 exécute un **programme complet de l'origine** par format (10 décodeurs, 641 Ko) qui
+  sert la mailbox (`engine/codecs/stock.rs`). On ne peut rien glisser à côté : faire tourner notre
+  code sur le cœur 1, c'est remplacer ce programme, format par format.
+- RAM du cœur 1 : 384 Ko (`core1::RAM_BYTES`), code et données compris. Pas de FPU, pas de DSP
+  (Cortex-M3) : tout en entiers, `SMULL`/`SMLAL` pour le 64 bits.
+- Aucun pilote libre pour le SoC RKnano ; pour le DAC, le pilote Linux `cs43130.c` (qui gère le
+  CS43131) sert de référence aux registres de filtre et de volume — rien à exécuter sur le cœur 1.
+
+### Proposition, par étapes vérifiables
+
+1. **Égaliseur par blocs, sur le cœur 0 (tout de suite, petit).** Filtrer un bloc entier
+   (forme directe II transposée, sections déroulées, coefficients et historique en registres)
+   avant de le pousser dans l'anneau, au lieu d'un appel par échantillon. But : de 27 à moins de
+   10 points, sans rien changer au son (sortie comparée octet par octet dans l'émulateur, `audio`).
+   Gain immédiat, et c'est ce code-là qui partira ensuite sur le cœur 1.
+2. **Notre programme sur le cœur 1 (preuve).** Un second binaire Rust lié pour la RAM du cœur 1,
+   chargé comme les décodeurs d'origine, qui parle **le même protocole mailbox** : le cœur 0 ne voit
+   pas la différence. Premier format : WAV (trivial), avec l'égaliseur par blocs appliqué sur le
+   cœur 1. Petit moteur d'exécution propre au cœur 1 : une boucle qui sert la mailbox, décode,
+   puis passe les étapes de traitement (égaliseur, filtres, volume numérique) dans l'ordre.
+3. **Décodeurs libres, un format à la fois.** MP3 (minimp3, en C via `arm-none-eabi-gcc`, ou un
+   portage Rust `no_std`), puis FLAC. Chaque décodeur est validé dans l'émulateur contre le
+   décodeur d'origine (même fichier, son comparé), puis mesuré sur le vrai lecteur. Tant qu'un
+   format n'est pas couvert, son décodeur d'origine reste : rien ne se perd.
+4. **Le cœur 0 ne fait plus que l'interface et les fichiers** ; le son pourrait alors jouer à
+   96 MHz (étape 5 de la feuille de route), ce qui allonge l'autonomie.
+
+### Étape 1 faite (23/11/2026)
+
+`Equalizer::process_frames` : filtre après filtre sur des blocs de 128 trames, mémoire en
+registres. Sortie identique au bit près à l'ancien chemin (202 755 trames comparées sur le PC :
+tous les préréglages, personnalisé compris, à 44,1, 48 et 96 kHz, blocs de 1 à 1000 trames).
+Vrai lecteur, FLAC 48 kHz, préréglage 1 : cœur 0 à **23 %** au lieu de 34 % (5 % sans
+égaliseur) ; l'égaliseur passe de ~29 à ~18 points. Essayés sans effet mesurable : rétroaction
+en additions pure (`SMLAL` seul). Il reste ~87 cycles par échantillon et par filtre, plus du
+double du calcul : le Cortex-M3 n'a pas de cache et le code tourne en RAM, c'est la puce. Pour
+aller plus loin, il faut moins de travail par échantillon ou un autre cœur : le cœur 1, libre à
+~90 %, est la suite (étape 2).
+
+### Décisions (23/11/2026)
+
+- **D'abord l'égaliseur par blocs** sur le cœur 0 (étape 1).
+- **Tous les formats à terme** : les dix décodeurs d'origine seront remplacés un par un ; tant
+  qu'un format n'est pas couvert, son décodeur d'origine reste.
+- **Décodeurs libres en C éprouvés** (minimp3…), compilés avec `arm-none-eabi-gcc` et appelés
+  depuis le Rust du cœur 1.

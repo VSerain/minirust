@@ -79,7 +79,67 @@ impl Equalizer {
             h.y1 = out;
             value = out;
         }
+        self.output(value)
+    }
+
+    /// Gain de sortie, retour à 16 bits et écrêtage.
+    #[inline(always)]
+    fn output(&self, value: i32) -> i32 {
         let scaled = (value as i64 * self.gain as i64) >> (GAIN_SHIFT + WORK_SHIFT);
         scaled.clamp(i16::MIN as i64, i16::MAX as i64) as i32
     }
+
+    /// Filtre des trames 16 bits stéréo (gauche dans les 16 bits du bas) et les écrit au format
+    /// de l'anneau (un mot par voie, le son dans les 16 bits du haut). Même résultat que
+    /// `process` trame par trame, au bit près, mais filtre après filtre sur tout le bloc : les
+    /// coefficients et la mémoire d'un filtre restent dans les registres. Appelé échantillon par
+    /// échantillon, l'égaliseur prenait ~27 % du cœur 0 à 232 MHz (vrai lecteur, 48 kHz).
+    pub fn process_frames(&mut self, frames: &[u32], out: &mut [u32]) {
+        let mut work = [0i32; BLOCK];
+        for (frames, out) in frames.chunks(BLOCK).zip(out.chunks_mut(2 * BLOCK)) {
+            let work = &mut work[..frames.len()];
+            for channel in 0..CHANNELS {
+                let shift = 16 * channel as u32;
+                for (value, &frame) in work.iter_mut().zip(frames) {
+                    *value = ((frame >> shift) as i16 as i32) << WORK_SHIFT;
+                }
+                for (section, history) in self.sections.iter().zip(self.history[channel].iter_mut()) {
+                    filter(section, history, work);
+                }
+                for (pair, &value) in out.chunks_exact_mut(2).zip(work.iter()) {
+                    pair[channel] = (self.output(value) as u32) << 16;
+                }
+            }
+        }
+    }
+}
+
+/// Trames filtrées d'un coup : 512 octets de pile par voie.
+const BLOCK: usize = 128;
+
+/// Un filtre en cloche sur tout un bloc, mémoire en registres.
+#[inline(always)]
+fn filter(section: &Section, history: &mut History, samples: &mut [i32]) {
+    let [b0, b1, b2, a1, a2] = *section;
+    // Rétroaction en additions : les cinq produits s'accumulent avec la même instruction
+    // (`SMULL` puis `SMLAL`). Même somme en 64 bits, donc même son au bit près.
+    let (minus_a1, minus_a2) = (-(a1 as i64), -(a2 as i64));
+    let History { mut x1, mut x2, mut y1, mut y2 } = *history;
+    for sample in samples.iter_mut() {
+        let value = *sample;
+        // Produits 32 × 32 → 64 bits. Des coefficients gardés en 64 bits doublaient les
+        // registres et rendaient l'égaliseur plus lent encore.
+        let sum = b0 as i64 * value as i64
+            + b1 as i64 * x1 as i64
+            + b2 as i64 * x2 as i64
+            + minus_a1 * y1 as i64
+            + minus_a2 * y2 as i64;
+        let out = (sum >> FRACTION) as i32;
+        x2 = x1;
+        x1 = value;
+        y2 = y1;
+        y1 = out;
+        *sample = out;
+    }
+    *history = History { x1, x2, y1, y2 };
 }

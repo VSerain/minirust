@@ -44,7 +44,7 @@ fn decode(bytes: &[u8], out: &mut [u16]) -> usize {
 }
 
 /// Suit un chemin depuis `folder`. Accepte `/` et `\`, et un premier `/` pour la racine.
-fn resolve(volume: &mut Volume, drive: Drive, folder: u32, line: &[u8]) -> Option<TrackRef> {
+pub fn resolve(volume: &mut Volume, drive: Drive, folder: u32, line: &[u8]) -> Option<TrackRef> {
     let mut current = if matches!(line.first(), Some(b'/' | b'\\')) { volume.root() } else { folder };
     let mut parts = line.split(|c| *c == b'/' || *c == b'\\').filter(|part| !part.is_empty()).peekable();
     while let Some(part) = parts.next() {
