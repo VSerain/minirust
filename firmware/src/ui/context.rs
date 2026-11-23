@@ -370,6 +370,13 @@ impl Context {
             Task::Bluetooth => {
                 self.bluetooth.poll();
                 self.follow_bluetooth();
+                if self.bluetooth.idle_too_long() {
+                    // Personne à qui envoyer le son : on coupe le module, et le réglage suit,
+                    // pour ne pas le rallumer au prochain démarrage.
+                    self.bluetooth.power(false);
+                    self.settings.set(Choice::Bluetooth, BLUETOOTH_OFF);
+                    self.settings.save();
+                }
                 Next::Now
             }
             Task::Timers => {

@@ -11,6 +11,10 @@ pub const MAX_DEVICES: usize = 8;
 const ADDRESS_BYTES: usize = 6;
 const BUFFER_BYTES: usize = 96;
 const STATUS_EVERY_MS: u32 = 1000;
+/// Entre deux tentatives de reconnexion au casque connu.
+const RETRY_MS: u32 = 20_000;
+/// Sans casque connecté pendant ce temps, le module est coupé, pour la batterie.
+const IDLE_OFF_MS: u32 = 5 * 60_000;
 const SCAN: &[u8] = b"CS00\0";
 const STATUS: &[u8] = b"CQ00\0";
 const DISCONNECT: &[u8] = b"CT00\0";
@@ -63,6 +67,12 @@ pub struct Bluetooth {
     /// Dernier appareil connecté, gardé pour « appareils appairés ».
     paired: Option<Device>,
     wants_reconnect: bool,
+    /// On cherche à rester connecté à `paired` : sans connexion, on le rappelle toutes les
+    /// `RETRY_MS`. Faux après une déconnexion voulue, ou pendant une recherche.
+    keep_connected: bool,
+    next_retry: u32,
+    /// Dernier instant où un casque était connecté (ou le module allumé, ou une recherche lancée).
+    last_connected: u32,
     /// Dernier bouton du casque, pas encore traité.
     headset: Option<Headset>,
     buffer: [u8; BUFFER_BYTES],
@@ -98,6 +108,9 @@ impl Bluetooth {
             connected: None,
             paired: None,
             wants_reconnect: false,
+            keep_connected: false,
+            next_retry: 0,
+            last_connected: 0,
             headset: None,
             buffer: [0; BUFFER_BYTES],
             length: 0,
@@ -119,10 +132,19 @@ impl Bluetooth {
         (self.ready, self.wants_scan, self.scanning, self.length) = (false, false, false, 0);
         self.connected = None;
         self.connection = Connection::None;
+        self.keep_connected = false;
+        self.last_connected = clock::now_ms();
+    }
+
+    /// Vrai si le module est allumé depuis `IDLE_OFF_MS` sans casque connecté.
+    pub fn idle_too_long(&self) -> bool {
+        is_on() && self.connected.is_none() && clock::now_ms().wrapping_sub(self.last_connected) >= IDLE_OFF_MS
     }
 
     /// Lance une recherche, dès que le module est prêt.
     pub fn scan(&mut self) {
+        self.keep_connected = false;
+        self.last_connected = clock::now_ms();
         self.count = 0;
         self.scanning = true;
         self.wants_scan = true;
@@ -147,6 +169,9 @@ impl Bluetooth {
     pub fn connect(&mut self, device: Device) {
         self.connection = Connection::Pending;
         self.paired = Some(device);
+        self.keep_connected = true;
+        self.next_retry = clock::now_ms().wrapping_add(RETRY_MS);
+        self.last_connected = clock::now_ms();
         send_to(CONNECT_HEAD, &device.address);
     }
 
@@ -158,6 +183,7 @@ impl Bluetooth {
     }
 
     pub fn disconnect(&mut self) {
+        self.keep_connected = false;
         send(DISCONNECT);
     }
 
@@ -165,6 +191,7 @@ impl Bluetooth {
     pub fn reconnect(&mut self, device: Device) {
         self.paired = Some(device);
         self.wants_reconnect = true;
+        self.keep_connected = true;
     }
 
     /// Prend le dernier bouton pressé sur le casque.
@@ -198,7 +225,8 @@ impl Bluetooth {
                     self.count += 1;
                 }
             }
-            (b'Q', b'I') => self.connected = None,
+            // `CQI` (module simulé) ou `CQLOK` (vrai module) : aucun casque connecté.
+            (b'Q', b'I' | b'L') => self.connected = None,
             (b'Q', b'O') => self.connected = frame.get(5..).and_then(parse_device),
             // Le vrai module répond aussi à `CQ00` par des trames de 3 octets que le module
             // simulé n'envoie pas : lues comme « connecté à… », elles faisaient lire au-delà
@@ -243,8 +271,16 @@ impl Bluetooth {
             }
         }
         trace::bytes("BT<", &seen[..seen_len]);
+        let now = clock::now_ms();
+        if self.connected.is_some() {
+            self.last_connected = now;
+        } else if self.keep_connected && !self.scanning && now.wrapping_sub(self.next_retry) as i32 >= 0 {
+            // Casque éteint au démarrage, ou parti hors de portée : on le rappelle.
+            self.wants_reconnect = true;
+        }
         if let (true, true, Some(device)) = (self.ready, self.wants_reconnect, self.paired) {
             self.wants_reconnect = false;
+            self.next_retry = now.wrapping_add(RETRY_MS);
             self.connection = Connection::Pending;
             send_to(RECONNECT_HEAD, &device.address);
         }
@@ -252,7 +288,6 @@ impl Bluetooth {
             self.wants_scan = false;
             send(SCAN);
         }
-        let now = clock::now_ms();
         if self.ready && now.wrapping_sub(self.next_status) as i32 >= 0 {
             self.next_status = now + STATUS_EVERY_MS;
             send(STATUS);
