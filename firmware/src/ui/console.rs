@@ -254,6 +254,54 @@ fn run(ctx: &mut Context, line: &[u8]) {
                 reply.push(b"eg N");
             }
         },
+        // Écrit puis relit des motifs dans les secteurs d'essai de nos données (jamais dans les
+        // volumes), par 1, 2, 8 et 64 secteurs d'une commande, cœur à 232 MHz comme en session
+        // disque. Rend pour chaque taille : erreurs d'écriture, secteurs faux, durée (µs).
+        b"ecritest" => {
+            use crate::engine::storage::layout;
+            use echo_sdk::mmc::{self, Host, EMMC, SECTOR};
+            if !layout::private_ok() {
+                reply.push(b"ecritest : zone privee inconnue");
+            } else {
+                // Comme le PC pendant une copie : des lectures de 8 secteurs (CMD18) intercalées
+                // entre des écritures d'un secteur (CMD24) et de 8 (CMD25), sur 40 tours.
+                let buffer = unsafe { core::slice::from_raw_parts_mut(crate::engine::playback::ring::scratch(), 16 * SECTOR) };
+                let (written, read) = buffer.split_at_mut(8 * SECTOR);
+                let host = Host { base: EMMC };
+                let first = layout::private_base() + layout::TEST_FIRST;
+                clock::set_core_clock(&echo_sdk::board::CLOCK_232_MHZ);
+                let (mut failures, mut wrong, mut slowest, mut first_failure) = (0u32, 0u32, 0u32, None);
+                for round in 0..40u32 {
+                    let count = if round % 2 == 0 { 1 } else { 8 };
+                    let at = first + (round * 8) % (layout::TEST_SECTORS - 8);
+                    let _ = host.read_blocks(first + layout::TEST_SECTORS - 8, read);
+                    let seed = clock::now_us() ^ round;
+                    for (i, byte) in written[..count * SECTOR].iter_mut().enumerate() {
+                        *byte = (seed.wrapping_mul(2_654_435_761).wrapping_add(i as u32 * 7)) as u8 ^ (i >> 9) as u8;
+                    }
+                    let started = clock::now_us();
+                    let result = host.write_blocks(at, &written[..count * SECTOR]);
+                    slowest = slowest.max(clock::now_us().wrapping_sub(started));
+                    if result.is_err() {
+                        failures += 1;
+                        first_failure.get_or_insert((round, mmc::last_failure().map_or(0, |(index, _)| index), mmc::last_write_state()));
+                        continue;
+                    }
+                    let _ = host.read_blocks(at, &mut read[..count * SECTOR]);
+                    if read[..count * SECTOR] != written[..count * SECTOR] {
+                        wrong += 1;
+                    }
+                }
+                reply.push(b"ecritest 40 tours : echecs ").decimal(failures).push(b" faux ").decimal(wrong).push(b" pire ").decimal(slowest).push(b" us");
+                if let Some((round, index, [status, interrupts, words])) = first_failure {
+                    reply.push(b" | 1er echec tour ").decimal(round).push(b" cmd ").hex(index).push(b" STATUS ").hex(status).push(b" RINTSTS ").hex(interrupts).push(b" mots ").decimal(words);
+                }
+                // La lecture garde ses 232 MHz ; sinon, retour à la vitesse de repos.
+                if echo_sdk::mmc::internal_is_sd_nand() && !(ctx.player.is_active() && !ctx.player.is_paused()) {
+                    clock::set_core_clock(&echo_sdk::board::CLOCK_96_MHZ);
+                }
+            }
+        }
         b"disque" => {
             if first == Some(b"stats") {
                 // Où passe le temps des transferts (µs) : lecture du support / commandes READ,

@@ -23,7 +23,7 @@ const GROUPS_LBA: u32 = ORDERS_LBA + 4 * ORDER_SECTORS;
 /// Les listes `.m3u`, après les groupes des trois classements.
 const PLAYLISTS_LBA: u32 = GROUPS_LBA + 3 * MAX_GROUPS as u32;
 pub const MAX_PLAYLISTS: usize = 256;
-const _: () = assert!(PLAYLISTS_LBA + MAX_PLAYLISTS as u32 <= layout::PRIVATE_SECTORS);
+const _: () = assert!(PLAYLISTS_LBA + MAX_PLAYLISTS as u32 <= layout::TEST_FIRST);
 /// Changé quand le contenu de la base change de sens : l'ancienne est alors refaite.
 const MAGIC: &[u8; 4] = b"ELI3";
 const ID_BYTES: usize = 2;

@@ -187,6 +187,27 @@ fn wait_for(ready: impl Fn() -> bool) -> bool {
     }
 }
 
+/// Durée maximale d'une écriture, données comprises : une carte bloquée faisait attendre
+/// 500 ms par mot, plus d'une minute par secteur, et le PC abandonnait le lecteur.
+const WRITE_LIMIT_MS: u32 = 2000;
+
+/// État du contrôleur au dernier échec d'écriture : `STATUS`, `RINTSTS`, mots déjà envoyés.
+const ZERO: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WRITE_STATE: [core::sync::atomic::AtomicU32; 3] = [ZERO; 3];
+
+fn note_write_state(base: u32, words: u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    WRITE_STATE[0].store(reg::read(base + STATUS), Relaxed);
+    WRITE_STATE[1].store(reg::read(base + RINTSTS), Relaxed);
+    WRITE_STATE[2].store(words, Relaxed);
+}
+
+/// `STATUS`, `RINTSTS` et mots envoyés au dernier échec d'écriture (diagnostic).
+pub fn last_write_state() -> [u32; 3] {
+    let load = |i: usize| WRITE_STATE[i].load(core::sync::atomic::Ordering::Relaxed);
+    [load(0), load(1), load(2)]
+}
+
 fn note_failure(index: u32, error: Error) -> Error {
     let kind = if error == Error::NoResponse { 0 } else { 1 };
     LAST_FAILURE.store(index | kind << 8, core::sync::atomic::Ordering::Relaxed);
@@ -410,24 +431,37 @@ impl Host {
         let b = self.base;
         let bytes = data.len() / SECTOR * SECTOR;
         let data = &data[..bytes];
+        // Rien de resté d'une lecture : ces mots partiraient en tête du secteur écrit.
+        self.reset_fifo();
         reg::write(b + BLKSIZ, SECTOR as u32);
         reg::write(b + BYTCNT, bytes as u32);
         self.command(index, self.address(lba), CMD_RESPONSE | CMD_DATA | CMD_WRITE)?;
-        for w in data.chunks_exact(4) {
-            // La FIFO est plus petite qu'un secteur : on suit le rythme de la carte.
-            for _ in 0..POLL_LIMIT {
-                if reg::read(b + STATUS) & STATUS_FIFO_FULL == 0 {
-                    break;
+        let started = crate::clock::now_ms();
+        for (sent, w) in data.chunks_exact(4).enumerate() {
+            // La FIFO est plus petite qu'un secteur : on suit le rythme de la carte, qui peut
+            // rester occupée longtemps entre deux secteurs d'un CMD25 (elle programme). Attente
+            // bornée en temps pour toute l'écriture, et abandon si elle expire : un mot écrit
+            // dans une FIFO pleine était perdu, tout le reste décalé, et l'écriture échouait
+            // (vrai lecteur, copie par USB, 23/11/2026).
+            while reg::read(b + STATUS) & STATUS_FIFO_FULL != 0 {
+                if crate::clock::now_ms().wrapping_sub(started) > WRITE_LIMIT_MS {
+                    note_write_state(b, sent as u32);
+                    return Err(note_failure(WRITE_DATA_STAGE | index, Error::Timeout));
                 }
             }
             reg::write(b + FIFO, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
         }
         // Le contrôleur ne signale la fin qu'une fois la carte sortie de « occupée ».
-        if wait_for(|| reg::read(b + RINTSTS) & INT_DATA_OVER != 0) {
-            Ok(())
-        } else {
-            Err(note_failure(WRITE_DATA_STAGE | index, Error::Timeout))
+        if !wait_for(|| reg::read(b + RINTSTS) & (INT_DATA_OVER | DATA_ERRORS) != 0) {
+            note_write_state(b, (bytes / 4) as u32);
+            return Err(note_failure(WRITE_DATA_STAGE | index, Error::Timeout));
         }
+        // CRC refusé par la carte, ou délai dépassé de son côté : le secteur n'est pas écrit.
+        if reg::read(b + RINTSTS) & DATA_ERRORS != 0 {
+            note_write_state(b, (bytes / 4) as u32);
+            return Err(note_failure(WRITE_DATA_STAGE | index, Error::Corrupted));
+        }
+        Ok(())
     }
 
     /// Vide la FIFO avant un transfert. Après CMD18, la carte a pu envoyer le début du

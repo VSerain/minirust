@@ -61,6 +61,14 @@ pub fn read() -> Option<u32> {
     None
 }
 
+/// Secteurs de nos données réservés aux essais d'écriture (console `ecritest`) : après la
+/// médiathèque, qui s'arrête à `0x1D51`.
+#[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+pub const TEST_FIRST: u32 = 0x1F00;
+#[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+pub const TEST_SECTORS: u32 = 0x40;
+const _: () = assert!(TEST_FIRST + TEST_SECTORS <= PRIVATE_SECTORS);
+
 /// Taille de la zone système, si l'IDB a été lu.
 pub fn system_mib() -> Option<u32> {
     Some(SYSTEM_MIB.load(Ordering::Relaxed)).filter(|mib| *mib != 0)
