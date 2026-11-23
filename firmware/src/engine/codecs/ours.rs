@@ -1,6 +1,7 @@
 //! Notre programme du cœur 1 (`firmware/core1`), vu du cœur 0, par notre propre échange
-//! (`core1_api`, `docs/MOTEURS.md` §11) : le cœur 0 remplit le tampon du fichier, envoie les
-//! commandes, et reprend le son décodé et égalisé dans l'anneau de la sortie.
+//! (`core1_api`, `docs/MOTEURS.md` §11) : le cœur 0 remplit le tampon du fichier et envoie les
+//! commandes. Le son, décodé et égalisé, est écrit par le cœur 1 dans l'anneau de sa RAM, que
+//! le DMA de la sortie lit directement (`playback::ring`) : le cœur 0 n'y touche pas.
 //!
 //! Mêmes fonctions que `stock::StockCodec`, pour que `Stream` les traite de la même façon.
 use super::core1_api as api;
@@ -26,8 +27,6 @@ const SECTORS_PER_PUMP: usize = 16;
 const FILE_TOP_UP: u32 = 8 * 1024;
 /// En dessous, le cœur 1 risque d'attendre : le cœur 0 ne doit pas s'occuper d'autre chose.
 const FILE_LOW: u32 = api::FILE_BYTES / 4;
-/// Mots de son repris au plus par passage, pour ne pas retarder le reste.
-const WORDS_PER_PUMP: usize = 4096;
 const BITS_PER_KBIT: u32 = 1000;
 const EQUALIZER_WORDS: usize = 2 + 25;
 
@@ -48,10 +47,6 @@ pub struct OurCodec {
 
 fn file_free() -> u32 {
     api::FILE_BYTES - api::get(api::W_FILE_WRITE).wrapping_sub(api::get(api::W_FILE_READ))
-}
-
-fn pcm_available() -> u32 {
-    api::get(api::W_PCM_WRITE).wrapping_sub(api::get(api::W_PCM_READ))
 }
 
 /// Envoie une commande si le cœur 1 a fini la précédente ; rend son numéro.
@@ -122,7 +117,6 @@ impl OurCodec {
         codec.hertz = api::get(api::W_HERTZ);
         codec.bits = api::get(api::W_BITS);
         codec.duration_ms = api::get(api::W_DURATION_MS);
-        api::set(api::W_PCM_READ, api::get(api::W_PCM_START));
         trace::step("COEUR 1 : MORCEAU OUVERT");
         Some(codec)
     }
@@ -181,41 +175,27 @@ impl OurCodec {
         }
     }
 
-    /// Reprend le son prêt dans l'anneau de la sortie.
-    fn take_sound(&mut self, sink: &mut Sink) {
-        if let Some(sequence) = self.seeking {
-            if !done(sequence) {
-                return;
-            }
-            // Le son d'avant le saut est abandonné.
+    /// Saut fait : la sortie, au repos depuis `Stream::seek`, repartira du nouveau son.
+    fn finish_seek(&mut self) {
+        let Some(sequence) = self.seeking else { return };
+        if done(sequence) {
             api::fence();
             api::set(api::W_PCM_READ, api::get(api::W_PCM_START));
             self.seeking = None;
         }
-        let mut left = WORDS_PER_PUMP;
-        while left > 0 {
-            let read = api::get(api::W_PCM_READ);
-            let start = read % api::PCM_WORDS;
-            let spare = sink.ring.spare();
-            let count = (pcm_available() as usize).min((api::PCM_WORDS - start) as usize).min(spare.len()).min(left) & !1;
-            if count == 0 {
-                return;
-            }
-            api::fence();
-            let source = unsafe { core::slice::from_raw_parts((api::PCM_BASE + 4 * start) as *const u32, count) };
-            spare[..count].copy_from_slice(source);
-            sink.ring.commit(count);
-            api::fence();
-            api::set(api::W_PCM_READ, read.wrapping_add(count as u32));
-            left -= count;
-        }
     }
 
-    /// À appeler en boucle : fichier, commandes, son.
-    pub fn pump(&mut self, volume: &mut Volume, sink: &mut Sink) {
+    /// À appeler en boucle : fichier et commandes. Le son ne passe plus par ici.
+    pub fn pump(&mut self, volume: &mut Volume, _sink: &mut Sink) {
         self.serve_file(volume);
         self.send_pending();
-        self.take_sound(sink);
+        self.finish_seek();
+    }
+
+    /// Vrai tant qu'un saut n'est pas fait : l'anneau contient encore l'ancien son, la sortie
+    /// ne doit pas repartir.
+    pub fn holding(&self) -> bool {
+        self.seek_to.is_some() || self.seeking.is_some()
     }
 
     /// Demande un saut à `position_ms`. Le son déjà prêt est abandonné.
@@ -228,28 +208,25 @@ impl OurCodec {
             || (api::get(api::W_FILE_END) == 0 && file_free() >= FILE_TOP_UP)
     }
 
-    fn sound_ready(&self, sink: &Sink) -> bool {
-        self.seeking.map_or(true, done) && pcm_available() >= 2 && sink.free_frames() != 0
-    }
-
     /// Vrai si `pump` a quelque chose à faire.
-    pub fn busy(&self, sink: &Sink) -> bool {
-        self.file_wanted() || self.seek_to.is_some() || self.equalizer.is_some() || !self.playing || self.sound_ready(sink)
+    pub fn busy(&self, _sink: &Sink) -> bool {
+        self.file_wanted() || self.seek_to.is_some() || self.equalizer.is_some() || !self.playing || self.seeking.is_some_and(done)
     }
 
-    /// Vrai si le cœur 1 risque d'attendre le cœur 0 (tampon du fichier bas, saut à servir),
-    /// ou si la sortie manque de son : une tâche du cœur 0 (la pochette) s'arrête alors.
-    pub fn needs_core0(&self, sink: &Sink) -> bool {
+    /// Vrai si le cœur 1 risque d'attendre le cœur 0 (tampon du fichier bas, saut à servir) :
+    /// une tâche du cœur 0 (la pochette) s'arrête alors.
+    pub fn needs_core0(&self, _sink: &Sink) -> bool {
         let file_low = api::get(api::W_FILE_END) == 0 && api::FILE_BYTES - file_free() < FILE_LOW;
         api::get(api::W_FILE_SEEK_SEQ) != api::get(api::W_FILE_SEEK_DONE)
             || file_low
             || self.seek_to.is_some()
             || !self.playing
-            || (self.sound_ready(sink) && sink.free_frames() > sink.capacity_frames() / 2)
+            || self.seeking.is_some_and(done)
     }
 
+    /// Le cœur 1 a tout décodé ; `Stream` attend ensuite que l'anneau se vide.
     pub fn finished(&self) -> bool {
-        self.seek_to.is_none() && self.seeking.is_none() && api::get(api::W_STATUS) == api::ENDED && pcm_available() == 0
+        !self.holding() && api::get(api::W_STATUS) == api::ENDED
     }
 
     /// Débit en kbit/s (le dernier annoncé par le décodeur).

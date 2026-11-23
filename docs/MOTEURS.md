@@ -422,6 +422,25 @@ nombre de répétitions de l'appui long qui varie, pas le décodeur. Reste à me
 lecteur. Le cœur 1 tourne en boucle sans dormir quand il n'a rien à faire : à revoir à
 l'étape 4 (consommation).
 
+### Étape 2 faite dans l'émulateur (23/11/2026)
+
+`playback/ring.rs` a deux emplacements : la SRAM du cœur 0 (décodeurs d'origine, WAV du
+cœur 0) ou l'anneau partagé du cœur 1, compteurs compris (`W_PCM_READ`, `W_PCM_WRITE`).
+`Stream::open` choisit l'emplacement, sortie au repos (`ring::use_core1`). Le DMA de l'I2S
+lit donc directement la RAM du cœur 1 (`feeder` inchangé), et `OurCodec` ne recopie plus
+rien. Pendant un saut, la sortie ne repart pas tant que le cœur 1 n'a pas rendu le début du
+nouveau son (`OurCodec::holding`). Elle repart alors de `W_PCM_START`, sans l'ancien son
+écrit entre-temps.
+
+Vérifié, sortie des DAC : WAV, WAV avec égaliseur et quatre MP3 identiques au bit près à
+l'étape 1. Saut : même arrivée (16,1 s), sans trou ni ancien son. Les 128 Ko de l'anneau du
+cœur 0 restent réservés pour les décodeurs d'origine (étape 5).
+
+**À vérifier sur le vrai lecteur** : le canal 5 du DMA est réglé « source sur le maître
+AHB 0 » (`CTL_LO = 0x00909125`). L'origine lit la RAM du cœur 1 par son canal 0, mais nous ne
+savons pas par quel maître. Si le son reste muet ou haché avec `coeur1 … on`, c'est la
+première piste.
+
 ### Décidé (23/11/2026)
 
 - **Anneau du son réduit (32 à 64 Ko), réserve surtout en octets compressés** (tampon du

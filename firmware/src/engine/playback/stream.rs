@@ -4,6 +4,7 @@ use echo_sdk::{clock, interrupts};
 const REPORT_MS: u32 = 2000;
 use crate::engine::trace;
 use super::{feeder, health};
+use super::ring;
 use super::sink::Sink;
 use super::wav_source::WavSource;
 use crate::engine::codecs::format::Format;
@@ -149,6 +150,9 @@ pub struct Stream {
 impl Stream {
     /// Ouvre un fichier et prépare la sortie. `None` si le format n'est pas pris en charge.
     pub fn open(volume: &mut Volume, entry: &Entry, settings: &Settings) -> Option<Stream> {
+        // Sortie au repos avant d'ouvrir : l'ouverture d'un décodeur remet la RAM du cœur 1 à
+        // zéro, et l'anneau peut y être.
+        feeder::reset();
         trace::step("OUVERTURE DU FICHIER");
         let source = Source::open(entry, volume)?;
         let Some(rate) = rate(source.hertz()) else {
@@ -157,6 +161,8 @@ impl Stream {
             return None;
         };
         trace::step("VIDAGE DE LA SORTIE");
+        // Notre programme du cœur 1 écrit l'anneau de sa RAM, que le DMA lit directement.
+        ring::use_core1(matches!(source, Source::Ours(_)));
         feeder::reset();
         trace::step("ALLUMAGE DES DAC (I2C0)");
         let fresh = output::power_up();
@@ -241,7 +247,9 @@ impl Stream {
             self.check_health();
         }
         // On attend un bloc entier : repartir sur trois fois rien casserait le son à nouveau.
-        if finished || self.sink.ring.len() >= dma::MAX_BLOCK as usize {
+        // Pendant un saut chez notre programme du cœur 1, l'anneau contient encore l'ancien son.
+        let holding = matches!(&self.source, Source::Ours(source) if source.holding());
+        if !holding && (finished || self.sink.ring.len() >= dma::MAX_BLOCK as usize) {
             // Seulement au vrai départ : en fin de morceau, `flowing` repasse à faux à chaque
             // tour tant que l'anneau se vide, et la ligne se répétait sans fin.
             if !self.flowing && !finished {
