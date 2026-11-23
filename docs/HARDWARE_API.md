@@ -860,12 +860,16 @@ du lecteur. `CY0` porte toujours 30 (0x1E) en lecture, 0 à l'arrêt, jamais le 
 (retour au début après 3 s de lecture, sinon morceau d'avant). `CC` reçu en lecture : l'origine répond `CH00`
 puis `CY0 1E`. Le vrai module accuse `C86` par `CKKK`.
 
-**Ouvert (19/11/2026)** : lancé depuis le lecteur, un morceau ne s'entend pas dans le casque tant que
-la touche lecture du casque n'a pas été pressée (`CCOK`) ; ensuite pause et lecture marchent dans les deux
-sens. L'origine, face au module simulé, n'envoie que `CY0<niveau>` (deux fois au lancement, 0 en pause) :
-nous faisons de même. `CC00` envoyé au module ne donne que `CKKK`. La commande qui fait démarrer la
-diffusion depuis le lecteur reste à trouver (dans le code Bluetooth de l'origine). Le bouton « précédent »
-du casque n'a encore donné aucune trame observée.
+**Résolu (23/11/2026)**, sur le vrai lecteur avec un JBL Soundgear Sense : un morceau lancé ou repris
+depuis le lecteur restait muet dans le casque. Deux causes. 1) La mise en route du DAC rendait la sortie au
+jack (GPIO2.0 = 0, GPIO2.14 = 1) puis la rebasculait vers le module au démarrage de l'horloge audio : le module
+ne prenait pas le son. L'origine choisit la sortie à cet endroit selon qu'un casque est connecté ; nous
+aiguillons maintenant directement (`cs43131::release_output(vers_bluetooth)`). 2) `C86`/`C87` envoyés à la
+reprise et à la pause laissaient le casque muet à la reprise ; sans eux, lancement, pause et reprise
+marchent. Nous ne les envoyons plus. À chaque reprise vers le casque, l'I2S est aussi relancée comme à un
+changement de morceau. L'écouteur gauche du JBL règle volume et son ambiant dans le casque : il n'envoie
+rien au module. Le module répond `CQLOK` à `CQ00` avant reconnexion (liaison perdue, `CQL` chez l'origine).
+« Précédent » (`CA`) n'a encore jamais été reçu de ce casque.
 
 
 Trames relevées sur le firmware d'origine, avec le module simulé de l'émulateur. `<adr>` = 6 octets.

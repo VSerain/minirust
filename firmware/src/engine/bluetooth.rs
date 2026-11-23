@@ -52,30 +52,8 @@ pub enum Connection {
     Failed,
 }
 
-/// Ce que le module croit de la lecture côté casque (AVRCP), comme l'origine le suit
-/// (`0x0301C824`) : on ne lui redit pas ce qu'il sait déjà.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Remote {
-    Unknown,
-    Paused,
-    Playing,
-}
-
-/// Lecture et pause vers le module : « C », 0x86 ou 0x87, « 00 », 0. Relevées dans le code de
-/// l'origine (overlays 27 et 33), envoyées seulement si le module s'est annoncé par `CV15`.
-/// Sans elles, sur le vrai lecteur, un morceau lancé depuis le lecteur restait muet dans le
-/// casque jusqu'à un appui sur sa touche lecture. Le module simulé, qui dit `CV1`, ne les
-/// faisait jamais apparaître.
-const PLAY: &[u8] = &[b'C', 0x86, b'0', b'0', 0];
-const PAUSE: &[u8] = &[b'C', 0x87, b'0', b'0', 0];
-
 pub struct Bluetooth {
     ready: bool,
-    /// Le module s'est annoncé par `CV15` : il comprend lecture et pause (`PLAY`, `PAUSE`).
-    playback_commands: bool,
-    /// La trame précédente était `CV1` : un « 5 » qui suit en fait `CV15`.
-    after_version: bool,
-    remote: Remote,
     wants_scan: bool,
     scanning: bool,
     devices: [Device; MAX_DEVICES],
@@ -112,9 +90,6 @@ impl Bluetooth {
     pub fn new() -> Bluetooth {
         Bluetooth {
             ready: false,
-            playback_commands: false,
-            after_version: false,
-            remote: Remote::Unknown,
             wants_scan: false,
             scanning: false,
             devices: [NO_DEVICE; MAX_DEVICES],
@@ -175,19 +150,11 @@ impl Bluetooth {
         send_to(CONNECT_HEAD, &device.address);
     }
 
-    /// Dit au module que la lecture part ou s'arrête, s'il ne le sait pas déjà.
-    pub fn playing(&mut self, playing: bool) {
-        let wanted = if playing { Remote::Playing } else { Remote::Paused };
-        if !self.playback_commands || self.remote == wanted {
-            return;
-        }
-        self.remote = wanted;
-        send(if playing { PLAY } else { PAUSE });
-    }
-
-    /// Nouvelle connexion : le module ne sait plus rien de la lecture.
-    pub fn forget_playback(&mut self) {
-        self.remote = Remote::Unknown;
+    /// Suspend les demandes d'état (`CQ00`) pendant `ms` : l'origine se tait ~5 s après `CC`
+    /// ou `CP`. Version `etapes`, pour l'essayer (`bt calme`).
+    #[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+    pub fn quiet_for(&mut self, ms: u32) {
+        self.next_status = clock::now_ms().wrapping_add(ms);
     }
 
     pub fn disconnect(&mut self) {
@@ -219,17 +186,11 @@ impl Bluetooth {
     }
 
     fn handle(&mut self, length: usize) {
-        self.after_version = false;
         let frame = self.buffer;
         let frame = &frame[..length];
         match (frame[1], frame[2]) {
-            // `CV1` ; le vrai module y ajoute « 5 » (`CV15`), lu juste après (`poll`).
-            (b'V', _) => {
-                self.ready = true;
-                self.playback_commands = false;
-                self.after_version = true;
-                return;
-            }
+            // `CV1` (module simulé) ou `CV15` (vrai module : le « 5 » qui suit est ignoré).
+            (b'V', _) => self.ready = true,
             (b'S', b'E') => self.scanning = false,
             (b'S', _) => {
                 if let (Some(device), true) = (frame.get(4..).and_then(parse_device), self.count < MAX_DEVICES) {
@@ -247,14 +208,8 @@ impl Bluetooth {
             (b'T', _) => self.connected = None,
             (b'A', _) => self.headset = Some(Headset::Previous),
             (b'B', _) => self.headset = Some(Headset::Next),
-            (b'C', _) => {
-                self.remote = Remote::Playing;
-                self.headset = Some(Headset::Play);
-            }
-            (b'P', _) => {
-                self.remote = Remote::Paused;
-                self.headset = Some(Headset::Pause);
-            }
+            (b'C', _) => self.headset = Some(Headset::Play),
+            (b'P', _) => self.headset = Some(Headset::Pause),
             _ => {}
         }
     }
@@ -276,9 +231,6 @@ impl Bluetooth {
             seen[seen_len] = byte;
             seen_len += 1;
             if self.length == 0 && byte != b'C' {
-                if core::mem::take(&mut self.after_version) && byte == b'5' {
-                    self.playback_commands = true;
-                }
                 continue;
             }
             self.buffer[self.length] = byte;

@@ -72,6 +72,15 @@ pub fn played_frames() -> u32 {
     PLAYED_FRAMES.load(Ordering::Relaxed)
 }
 
+/// Attend que le bloc en cours soit fini (borné), sans toucher à l'anneau.
+pub fn wait_idle() {
+    for _ in 0..RESET_WAIT_LIMIT {
+        if idle() {
+            break;
+        }
+    }
+}
+
 /// Laisse finir le bloc en cours, puis repart de zéro avec un anneau vide.
 pub fn reset() {
     pause();

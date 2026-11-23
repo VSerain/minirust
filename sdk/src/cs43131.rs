@@ -178,10 +178,12 @@ pub fn route_to_bluetooth(on: bool) {
 
 /// Seconde moitié, l'horloge audio relancée juste avant : on lâche `STARTUP`, puis la
 /// sourdine. L'origine laisse ~58 ms sous sourdine, horloge arrêtée, avant la relance.
-pub fn release_output() -> Result<(), Error> {
+pub fn release_output(to_bluetooth: bool) -> Result<(), Error> {
     serial_port()?;
-    STARTUP.set(false);
-    QUIET.output(true);
+    // L'origine choisit ici la sortie selon qu'un casque est connecté (overlay 33,
+    // `0x03088D64`) : vers le module, ou vers le jack. Passer par le jack puis revenir au
+    // module, au moment où l'horloge démarre, laissait le casque muet sur le vrai lecteur.
+    route_to_bluetooth(to_bluetooth);
     Ok(())
 }
 

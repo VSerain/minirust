@@ -397,10 +397,6 @@ impl Context {
         if connected != self.routed_to_headset {
             self.routed_to_headset = connected;
             output::route_to_bluetooth(connected, paused, &self.settings);
-            self.bluetooth.forget_playback();
-            if connected && !paused {
-                self.bluetooth.playing(true);
-            }
             self.headset_paused = paused;
             if let Some(device) = self.bluetooth.connected() {
                 self.settings.paired = Some(Paired { address: device.address, name: device.name });
@@ -409,7 +405,6 @@ impl Context {
         }
         if connected && paused != self.headset_paused {
             output::bluetooth_pause(paused, &self.settings);
-            self.bluetooth.playing(!paused);
         }
         self.headset_paused = paused;
         match self.bluetooth.take_headset() {

@@ -116,6 +116,8 @@ pub struct Stream {
     /// Vrai quand le son sort en continu : un anneau vide est alors une coupure. Faux au
     /// départ, après une pause ou un saut, le temps que l'anneau se remplisse.
     flowing: bool,
+    /// Le son a déjà circulé une fois : un nouveau départ est une reprise.
+    has_flowed: bool,
     /// Relevés de la version `etapes`.
     report_at: u32,
     report_played: u32,
@@ -156,7 +158,7 @@ impl Stream {
         trace::step("SORTIE PRETE");
         let mut sink = Sink::default();
         sink.set_equalizer(Equalizer::new(settings.get(Choice::Equalizer), source.hertz(), &settings.custom_eq));
-        Some(Stream { source, sink, start_ms: 0, flowing: false, report_at: clock::now_ms(), report_played: 0, report_dma: 0, report_mailbox: 0, busy_ms: 0, reports: 0, last_pump_at: clock::now_ms(), longest_gap_ms: 0 })
+        Some(Stream { source, sink, start_ms: 0, flowing: false, has_flowed: false, report_at: clock::now_ms(), report_played: 0, report_dma: 0, report_mailbox: 0, busy_ms: 0, reports: 0, last_pump_at: clock::now_ms(), longest_gap_ms: 0 })
     }
 
     /// Version `etapes` : toutes les deux secondes environ, « J C A % E G » : trames jouées
@@ -228,6 +230,18 @@ impl Stream {
             // tour tant que l'anneau se vide, et la ligne se répétait sans fin.
             if !self.flowing && !finished {
                 trace::step("SON LANCE (DMA)");
+                // Reprise vers un casque : l'I2S repart de zéro, comme à un changement de
+                // morceau. Le vrai module ne reprend sa diffusion que s'il voit la sortie audio
+                // redémarrer ; relancer seulement l'envoi des échantillons laissait le casque
+                // muet jusqu'au morceau suivant. L'origine refait elle aussi le démarrage de la
+                // sortie à la reprise.
+                if self.has_flowed && output::to_bluetooth() {
+                    if let Some(rate) = rate(self.source.hertz()) {
+                        feeder::wait_idle();
+                        audio::start(rate);
+                    }
+                }
+                self.has_flowed = true;
                 output::stream_flowing();
             }
             feeder::resume();

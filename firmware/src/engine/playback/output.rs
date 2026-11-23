@@ -32,6 +32,11 @@ fn send_level(level: u8) {
     bluetooth::send(&[b'C', b'Y', b'0', level, 0]);
 }
 
+/// Vrai si le son part vers un casque Bluetooth.
+pub fn to_bluetooth() -> bool {
+    TO_BLUETOOTH.load(Ordering::Relaxed)
+}
+
 /// Le son vient de se mettre à circuler (lancement, reprise) : le niveau est annoncé à nouveau.
 /// Le vrai module ne démarre le flux vers le casque que si on le lui annonce pendant que le
 /// son circule ; annoncé juste avant, il l'acceptait (`CYOK`) mais le casque restait muet
@@ -122,11 +127,7 @@ pub fn finish_power_up(rate: Rate) {
     let _ = cs43131::prepare_output(rate.dac_code());
     echo_sdk::clock::delay_ms(cs43131::QUIET_MS);
     echo_sdk::audio::start(rate);
-    let _ = cs43131::release_output();
-    // La mise en route rend le son au jack : un casque déjà connecté le reprend.
-    if TO_BLUETOOTH.load(Ordering::Relaxed) {
-        cs43131::route_to_bluetooth(true);
-    }
+    let _ = cs43131::release_output(TO_BLUETOOTH.load(Ordering::Relaxed));
 }
 
 /// Applique tous les réglages de sortie, au lancement d'un morceau.

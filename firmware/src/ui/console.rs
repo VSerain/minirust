@@ -238,6 +238,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
                         echo_sdk::bluetooth::send(&bytes[..n + 1]);
                     }
                 }
+                Some(b"calme") => ctx.bluetooth.quiet_for(10_000),
                 Some(b"reco") => {
                     ctx.bluetooth.power(true);
                     if let Some(paired) = ctx.settings.paired {
