@@ -13,6 +13,7 @@ use crate::engine::storage::fat::Volume;
 use crate::engine::storage::file::File;
 use crate::engine::trace;
 use echo_sdk::mmc::SECTOR;
+use core::sync::atomic::{AtomicBool, Ordering};
 use echo_sdk::{clock, core1, mailbox};
 
 const CURSOR: usize = 0;
@@ -29,6 +30,39 @@ const FILE_TOP_UP: u32 = 8 * 1024;
 const FILE_LOW: u32 = api::FILE_BYTES / 4;
 const BITS_PER_KBIT: u32 = 1000;
 const EQUALIZER_WORDS: usize = 2 + 25;
+/// Délai laissé au cœur 1 pour finir sa commande en cours, puis pour se mettre en sommeil.
+const PARK_WAIT_MS: u32 = 50;
+/// Après sa réponse, le cœur 1 a encore quelques instructions avant de dormir.
+const PARK_SETTLE_US: u32 = 20;
+
+/// Vrai entre le démarrage de notre programme et son arrêt.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Attend que `ready` soit vrai, au plus `PARK_WAIT_MS`.
+fn wait_for(ready: impl Fn() -> bool) -> bool {
+    let start = clock::now_ms();
+    while !ready() {
+        if clock::now_ms().wrapping_sub(start) > PARK_WAIT_MS {
+            return false;
+        }
+    }
+    true
+}
+
+/// Arrête le cœur 1. Notre programme est d'abord mis en sommeil (`PARK`) : arrêté en pleine
+/// lecture de la mémoire partagée, il bloquait le bus, et le cœur 0 se figeait ensuite à sa
+/// première écriture dans la RAM du cœur 1 (vrai lecteur, changement de morceau).
+pub fn halt() {
+    if RUNNING.swap(false, Ordering::Relaxed) {
+        let parked = wait_for(|| api::get(api::W_COMMAND_DONE) == api::get(api::W_COMMAND_SEQ))
+            && send(api::PARK, &[]).is_some_and(|sequence| wait_for(|| done(sequence)));
+        if !parked {
+            trace::step("COEUR 1 : PAS DE SOMMEIL");
+        }
+        clock::delay_us(PARK_SETTLE_US);
+    }
+    core1::hold();
+}
 
 pub struct OurCodec {
     format: Format,
@@ -73,7 +107,7 @@ impl OurCodec {
     /// Charge notre programme, l'attend, puis lui fait ouvrir le morceau.
     pub fn open(format: Format, file: File, volume: &mut Volume) -> Option<OurCodec> {
         trace::step("ARRET DU COEUR 1");
-        core1::hold();
+        halt();
         mailbox::reset();
         trace::step("COPIE DU PROGRAMME");
         if !modules::load(modules::CORE1_PROGRAM) {
@@ -82,6 +116,7 @@ impl OurCodec {
         }
         trace::step("DEMARRAGE DU COEUR 1");
         core1::release();
+        RUNNING.store(true, Ordering::Relaxed);
         let start = clock::now_ms();
         loop {
             if let Some((CONTROL_READY, _)) = mailbox::receive(CHANNEL_CONTROL) {
@@ -104,14 +139,14 @@ impl OurCodec {
             codec.serve_file(volume);
             if clock::now_ms().wrapping_sub(start) > OPEN_WAIT_MS {
                 trace::step("COEUR 1 : OUVERTURE SANS REPONSE");
-                core1::hold();
+                halt();
                 return None;
             }
         }
         api::fence();
         if api::get(api::W_STATUS) != api::OPENED {
             trace::step("COEUR 1 : OUVERTURE ECHOUEE");
-            core1::hold();
+            halt();
             return None;
         }
         codec.hertz = api::get(api::W_HERTZ);
@@ -265,6 +300,6 @@ impl OurCodec {
 
     /// Arrête le cœur 1.
     pub fn stop(&self) {
-        core1::hold();
+        halt();
     }
 }

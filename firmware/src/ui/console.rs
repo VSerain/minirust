@@ -117,6 +117,7 @@ const STUCK_EVERY_MS: u32 = 250;
 pub fn watch_stuck_loop(pc: u32, lr: u32) {
     use core::sync::atomic::Ordering::Relaxed;
     let now = clock::now_ms();
+    crate::engine::trace::black_box::tick(now, pc, lr);
     let away = now.wrapping_sub(LOOP_MS.load(Relaxed));
     if LOOP_MS.load(Relaxed) == 0 || away < STUCK_MS || (now.wrapping_sub(STUCK_REPORT_MS.load(Relaxed)) as i32) < 0 {
         return;
@@ -124,6 +125,82 @@ pub fn watch_stuck_loop(pc: u32, lr: u32) {
     STUCK_REPORT_MS.store(now.wrapping_add(STUCK_EVERY_MS), Relaxed);
     Reply::new().push(b"coince pc ").hex(pc).push(b" lr ").hex(lr).push(b" depuis ").decimal(away).push(b" ms").send();
     usb::poll();
+}
+
+/// Boîte noire du démarrage précédent, et l'échange avec le cœur 1 tel qu'il l'a laissé.
+static mut PREVIOUS: Option<(crate::engine::trace::black_box::Record, [u32; HEADER_WORDS])> = None;
+const HEADER_WORDS: usize = 24;
+
+/// Au démarrage, avant tout morceau : alimente la RAM du cœur 1 (il reste à l'arrêt), garde ce
+/// que la boîte noire et l'en-tête de l'échange contenaient, puis relance la boîte.
+pub fn start_black_box() {
+    use crate::engine::codecs::core1_api as api;
+    paint_stack();
+    core1::hold();
+    let header = core::array::from_fn(|i| api::get(i as u32));
+    let record = crate::engine::trace::black_box::start();
+    unsafe { *core::ptr::addr_of_mut!(PREVIOUS) = record.map(|record| (record, header)) };
+}
+
+/// Pile du cœur 0 (`link.x`) : du bas, où elle déborderait sur la fin du code, au haut.
+const STACK_BOTTOM: u32 = 0x0307_9000;
+const STACK_TOP: u32 = 0x0308_3000;
+const STACK_PAINT: u32 = 0x5049_4C45;
+/// Marge laissée sous la pile courante pendant le marquage.
+const PAINT_MARGIN: u32 = 512;
+
+/// Marque la pile libre, pour mesurer ensuite jusqu'où elle est descendue (`pile`).
+pub fn paint_stack() {
+    let sp: u32;
+    unsafe { core::arch::asm!("mov {}, sp", out(reg) sp) };
+    let mut at = STACK_BOTTOM;
+    while at < sp - PAINT_MARGIN {
+        unsafe { core::ptr::write_volatile(at as *mut u32, STACK_PAINT) };
+        at += 4;
+    }
+}
+
+/// Plus grande profondeur de pile atteinte depuis le démarrage, en octets.
+fn stack_used() -> u32 {
+    let mut at = STACK_BOTTOM;
+    while at < STACK_TOP && unsafe { core::ptr::read_volatile(at as *const u32) } == STACK_PAINT {
+        at += 4;
+    }
+    STACK_TOP - at
+}
+
+fn report_black_box() {
+    let Some((record, header)) = (unsafe { &*core::ptr::addr_of!(PREVIOUS) }) else {
+        Reply::new().push(b"boite noire vide").send();
+        return;
+    };
+    let step_len = record.step.iter().position(|&b| b == 0).unwrap_or(record.step.len());
+    Reply::new()
+        .push(b"boite noire : dernier tic ")
+        .decimal(record.now_ms)
+        .push(b" ms, lr ")
+        .hex(record.lr)
+        .push(b", etape ")
+        .push(&record.step[..step_len])
+        .push(b" a ")
+        .decimal(record.step_ms)
+        .send();
+    for pcs in record.pcs.chunks(WORDS_PER_LINE as usize) {
+        let mut reply = Reply::new();
+        reply.push(b"boite noire pc");
+        for &pc in pcs {
+            reply.push(b" ").hex(pc);
+        }
+        reply.send();
+    }
+    for (row, words) in header.chunks(WORDS_PER_LINE as usize).enumerate() {
+        let mut reply = Reply::new();
+        reply.push(b"coeur 1 en-tete ").decimal(row as u32 * WORDS_PER_LINE);
+        for &word in words {
+            reply.push(b" ").hex(word);
+        }
+        reply.send();
+    }
 }
 
 pub fn poll(ctx: &mut Context) {
@@ -135,6 +212,7 @@ pub fn poll(ctx: &mut Context) {
         Reply::new().push(b"console prete, demarre depuis ").decimal(clock::now_ms()).push(b" ms, voir aide").send();
         let (config2, config4) = usb::hardware();
         Reply::new().push(b"usb GHWCFG2 ").hex(config2).push(b" GHWCFG4 ").hex(config4).send();
+        report_black_box();
     }
     let mut bytes = [0u8; 64];
     let count = usb::read(&mut bytes);
@@ -197,7 +275,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal]");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | coeur1 wav|mp3 on|off | ecritest");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -214,6 +292,9 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
         },
         b"etat" => state(ctx, &mut reply),
+        b"pile" => {
+            reply.push(b"pile : au plus ").decimal(stack_used()).push(b" octets sur ").decimal(STACK_TOP - STACK_BOTTOM);
+        }
         // Garde l'écran allumé pendant un diagnostic (`ecran garde`), ou rend sa mise en veille.
         // Ouvre l'écran USB (choix du mode, puis disque) au prochain passage sur l'accueil.
         // Lance un fichier : `joue S /Album/titre.flac` (carte) ou `joue I ...` (mémoire interne).

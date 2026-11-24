@@ -189,7 +189,8 @@ impl StockCodec {
     /// Lance le décodeur et attend qu'il ait lu l'en-tête du fichier.
     pub fn open(format: Format, file: File, volume: &mut Volume) -> Option<StockCodec> {
         trace::step("ARRET DU COEUR 1");
-        core1::hold();
+        // Notre programme a pu tourner avant : il est mis en sommeil d'abord.
+        super::ours::halt();
         mailbox::reset();
         trace::step("COPIE DU DECODEUR");
         if !modules::load(format.stock_id()) {

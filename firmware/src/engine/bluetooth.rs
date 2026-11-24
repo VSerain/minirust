@@ -227,7 +227,14 @@ impl Bluetooth {
             }
             // `CQI` (module simulé) ou `CQLOK` (vrai module) : aucun casque connecté.
             (b'Q', b'I' | b'L') => self.connected = None,
-            (b'Q', b'O') => self.connected = frame.get(5..).and_then(parse_device),
+            (b'Q', b'O') => {
+                self.connected = frame.get(5..).and_then(parse_device);
+                // Un casque qui se connecte de lui-même devient l'appareil appairé, comme
+                // après une connexion depuis le lecteur.
+                if self.connected.is_some() {
+                    self.paired = self.connected;
+                }
+            }
             // Le vrai module répond aussi à `CQ00` par des trames de 3 octets que le module
             // simulé n'envoie pas : lues comme « connecté à… », elles faisaient lire au-delà
             // de la trame (panique). Ignorées ; les traces `BT<` les montrent.

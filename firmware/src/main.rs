@@ -42,6 +42,24 @@ static ENTRY: EntryVector = EntryVector(STACK_TOP, start);
 #[link_section = ".vectors"]
 static CODE_ENTRY: EntryVector = EntryVector(STACK_TOP, start);
 
+/// L'état du lecteur, hors de la pile : il vit tout le temps du programme, et la pile (40 Ko)
+/// débordait sur le vrai lecteur au changement de morceau quand il y était (le code de `run`
+/// en prenait 25 Ko). Débordée, elle écrasait la table des interruptions, en fin de code.
+static mut CONTEXT: core::mem::MaybeUninit<Context> = core::mem::MaybeUninit::uninit();
+
+/// Démarrage : stockage, puis l'état du lecteur. À part, pour que ses variables quittent la
+/// pile avant la boucle des écrans.
+#[inline(never)]
+fn boot() -> &'static mut Context {
+    // Chaque étape s'écrit à l'écran dès qu'elle est finie, sans rien attendre.
+    let mut log = BootLog::start();
+    let mut drives = Drives::open();
+    log.storage(&mut drives);
+    let ctx = unsafe { (*core::ptr::addr_of_mut!(CONTEXT)).write(Context::new(drives)) };
+    log.ready(ctx);
+    ctx
+}
+
 fn run() -> ! {
     interrupts::start();
     clock::start();
@@ -54,44 +72,45 @@ fn run() -> ! {
     // Version de diagnostic : chaque étape du lancement d'un morceau s'écrit en bas.
     #[cfg(feature = "etapes")]
     engine::trace::show_with(ui::components::step_line::draw, ui::components::step_line::draw_values, ui::components::step_line::draw_status);
+    // Boîte noire suspendue : allumer la RAM du cœur 1 dès le démarrage a empêché le vrai
+    // lecteur de démarrer (24/11/2026).
+    // #[cfg(feature = "etapes")]
+    // ui::console::start_black_box();
+    #[cfg(feature = "etapes")]
+    ui::console::paint_stack();
     #[cfg(feature = "etapes")]
     clock::watch_ticks(ui::console::watch_stuck_loop);
     #[cfg(feature = "etapes")]
     engine::trace::show_bytes_with(ui::components::step_line::draw_bytes);
     uart::write_str("echo-firmware: demarrage\n");
 
-    // Chaque étape s'écrit à l'écran dès qu'elle est finie, sans rien attendre.
-    let mut log = BootLog::start();
-    let mut drives = Drives::open();
-    log.storage(&mut drives);
-    let mut ctx = Context::new(drives);
-    log.ready(&ctx);
+    let ctx = boot();
     let mut tab = Tab::Music;
     loop {
         // Retour maintenu : l'accueil revient sur l'onglet Musique, relevé sur l'origine.
         if ctx.take_go_home() {
             tab = Tab::Music;
         }
-        tab = home::run(&mut ctx, tab);
+        tab = home::run(ctx, tab);
         // En revenant de l'explorateur, de la médiathèque ou de la lecture, l'accueil
         // montre l'onglet Musique ; les réglages, eux, retrouvent leur onglet. Relevé sur
         // le firmware d'origine.
         tab = match tab {
             Tab::Files => {
-                drive_select::run(&mut ctx);
+                drive_select::run(ctx);
                 Tab::Music
             }
             Tab::Library => {
-                library::run(&mut ctx);
+                library::run(ctx);
                 Tab::Music
             }
             Tab::Music => {
-                now_playing::run(&mut ctx);
+                now_playing::run(ctx);
                 Tab::Music
             }
             Tab::MusicSettings | Tab::System => {
                 let items = if tab == Tab::System { system_settings::ITEMS } else { music_settings::ITEMS };
-                menu::run(&mut ctx, tab.title(), items);
+                menu::run(ctx, tab.title(), items);
                 tab
             }
         };

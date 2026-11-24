@@ -29,7 +29,10 @@ pub const FILE_BASE: u32 = PCM_BASE + PCM_WORDS * 4;
 pub const FILE_BYTES: u32 = 64 * 1024;
 /// Fin de la RAM du cœur 1.
 const RAM_END: u32 = 0x0106_0000;
-const _: () = assert!(FILE_BASE + FILE_BYTES <= RAM_END);
+/// Boîte noire du cœur 0 (`trace::black_box`), en fin de RAM du cœur 1 : ni le chargement
+/// d'un programme (`modules::load`) ni un redémarrage par le trou RST ne l'effacent.
+pub const BLACK_BOX: u32 = RAM_END - 0x100;
+const _: () = assert!(FILE_BASE + FILE_BYTES <= BLACK_BOX);
 const _: () = assert!(FILE_BYTES.is_power_of_two() && PCM_WORDS.is_power_of_two());
 
 // Mots de l'en-tête, avec le cœur qui les écrit.
@@ -85,6 +88,10 @@ pub const EQUALIZER: u32 = 3;
 pub const STOP: u32 = 4;
 /// Lance le décodage d'un morceau ouvert.
 pub const PLAY: u32 = 5;
+/// Met le cœur 1 en sommeil, sans plus toucher à la mémoire : à envoyer avant de l'arrêter.
+/// Le cœur 1 rend le numéro puis dort ; arrêté en pleine lecture de la mémoire partagée, il
+/// bloquait le bus, et le cœur 0 se figeait à sa première écriture dans cette RAM.
+pub const PARK: u32 = 6;
 
 // États.
 pub const IDLE: u32 = 0;

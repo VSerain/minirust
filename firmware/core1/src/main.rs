@@ -154,6 +154,11 @@ impl Engine {
                 self.decoder = None;
                 api::set(api::W_STATUS, api::IDLE);
             }
+            api::PARK => {
+                api::fence();
+                api::set(api::W_COMMAND_DONE, sequence);
+                park();
+            }
             _ => {}
         }
         api::fence();
@@ -213,6 +218,15 @@ impl Engine {
         api::set(api::W_PCM_WRITE, write.wrapping_add(2 * frames as u32));
         api::set(api::W_BLOCKS, api::get(api::W_BLOCKS).wrapping_add(1));
         true
+    }
+}
+
+/// Dort jusqu'à l'arrêt par le cœur 0, sans accès à la mémoire hors du cœur : interruptions
+/// masquées, `wfi` en boucle (une interruption en attente ne fait que refaire un tour).
+fn park() -> ! {
+    unsafe { core::arch::asm!("cpsid i") };
+    loop {
+        unsafe { core::arch::asm!("wfi") };
     }
 }
 
