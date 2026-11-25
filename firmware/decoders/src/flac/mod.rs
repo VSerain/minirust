@@ -13,8 +13,11 @@ mod subframe;
 use crate::{ByteSource, Error};
 use bits::BitReader;
 
-/// Nombre maximal d'échantillons par voie dans une trame.
+/// Nombre maximal d'échantillons par voie dans une trame. Les blocs plus petits
+/// (`next_block` est générique) gardent la place pour les fichiers courants : 4608 au plus
+/// dans le sous-ensemble « streamable » de la spécification, jusqu'à 48 kHz.
 pub const MAX_BLOCK: usize = 8192;
+pub const SUBSET_MAX_BLOCK: usize = 4608;
 pub const MAX_CHANNELS: usize = 2;
 const MAX_BITS: u32 = 24;
 const MAGIC: u32 = 0x664C_6143;
@@ -25,10 +28,20 @@ const BLOCK_STREAMINFO: u32 = 0;
 /// Échantillons d'une trame, une ligne par voie.
 pub type Block = [[i32; MAX_BLOCK]; MAX_CHANNELS];
 
+/// Une trame décodée : son nombre d'échantillons par voie, et la place du premier dans le
+/// morceau (en échantillons par voie).
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub count: usize,
+    pub first: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StreamInfo {
     pub hertz: u32,
     pub channels: u32,
+    /// Taille de bloc annoncée (la plus petite) : sert à placer les trames numérotées.
+    pub block: u32,
     pub bits: u32,
     /// Nombre d'échantillons par voie, 0 s'il n'est pas connu.
     pub total_frames: u64,
@@ -51,7 +64,8 @@ fn skip_id3<S: ByteSource>(bits: &mut BitReader<S>) -> Result<u32, Error> {
 }
 
 fn read_stream_info<S: ByteSource>(bits: &mut BitReader<S>) -> Result<StreamInfo, Error> {
-    bits.read(32)?; // Tailles de bloc minimale et maximale.
+    let block = bits.read(16)?;
+    bits.read(16)?; // Taille de bloc maximale.
     bits.read(24)?; // Taille de trame minimale.
     bits.read(24)?; // Taille de trame maximale.
     let hertz = bits.read(20)?;
@@ -60,7 +74,7 @@ fn read_stream_info<S: ByteSource>(bits: &mut BitReader<S>) -> Result<StreamInfo
     let high = bits.read(4)? as u64;
     let total_frames = high << 32 | bits.read(32)? as u64;
     bits.skip_bytes(16)?; // Empreinte MD5.
-    Ok(StreamInfo { hertz, channels, bits: sample_bits, total_frames })
+    Ok(StreamInfo { hertz, channels, block, bits: sample_bits, total_frames })
 }
 
 impl<S: ByteSource> Decoder<S> {
@@ -99,9 +113,25 @@ impl<S: ByteSource> Decoder<S> {
         self.info
     }
 
-    /// Décode la trame suivante et renvoie son nombre d'échantillons par voie.
-    /// Une trame abîmée est sautée. `Err(End)` marque la fin du fichier.
-    pub fn next_block(&mut self, block: &mut Block) -> Result<usize, Error> {
+    /// La source, pour la déplacer (saut dans le morceau) : appeler `discard` ensuite.
+    pub fn source(&mut self) -> &mut S {
+        self.bits.source()
+    }
+
+    /// Oublie les bits lus d'avance : la prochaine lecture repart de la source, qui vient
+    /// d'être déplacée. La trame suivante est cherchée par sa marque de début.
+    pub fn discard(&mut self) {
+        self.bits.discard();
+    }
+
+    /// Octets lus d'avance par le décodeur, pas encore consommés.
+    pub fn buffered_bytes(&self) -> u32 {
+        self.bits.buffered_bytes()
+    }
+
+    /// Décode la trame suivante. Une trame abîmée est sautée ; une trame plus longue que
+    /// `block` rend `Err(Unsupported)`. `Err(End)` marque la fin du fichier.
+    pub fn next_block<const N: usize>(&mut self, block: &mut [[i32; N]; MAX_CHANNELS]) -> Result<Frame, Error> {
         loop {
             match frame::decode(&mut self.bits, self.info, block) {
                 Err(Error::Corrupt) => continue,

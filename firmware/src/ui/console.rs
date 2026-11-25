@@ -224,7 +224,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | coeur1 wav|mp3 on|off | ecritest");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | coeur1 wav|mp3|flac on|off | ecritest");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -284,12 +284,13 @@ fn run(ctx: &mut Context, line: &[u8]) {
                 reply.push(b"eg N");
             }
         },
-        // Confie un format à notre programme du cœur 1 (`firmware/core1`) : `coeur1 wav|mp3 on|off`.
+        // Confie un format à notre programme du cœur 1 (`firmware/core1`) : `coeur1 wav|mp3|flac on|off`.
         b"coeur1" => {
             use crate::engine::codecs::{format::Format, modules};
             let format = match first {
                 Some(b"wav") => Some(Format::Wav),
                 Some(b"mp3") => Some(Format::Mp3),
+                Some(b"flac") => Some(Format::Flac),
                 _ => None,
             };
             match format {
@@ -298,7 +299,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
                     reply.push(b"coeur1 ").push(first.unwrap_or(b"")).push(if modules::is_ours(format) { b" notre programme" } else { b" origine" });
                 }
                 None => {
-                    reply.push(b"coeur1 wav|mp3 on|off");
+                    reply.push(b"coeur1 wav|mp3|flac on|off");
                 }
             }
         }

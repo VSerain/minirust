@@ -24,7 +24,8 @@ fn main() {
     let mut frames = 0u64;
     loop {
         match decoder.next_block(&mut block) {
-            Ok(count) => {
+            Ok(frame) => {
+                let count = frame.count;
                 frames += count as u64;
                 for i in 0..count {
                     for c in 0..info.channels as usize {

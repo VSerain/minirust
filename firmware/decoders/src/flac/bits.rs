@@ -95,6 +95,21 @@ impl<S: ByteSource> BitReader<S> {
         Ok((folded >> 1) as i32 ^ -((folded & 1) as i32))
     }
 
+    pub fn source(&mut self) -> &mut S {
+        &mut self.source
+    }
+
+    /// Oublie les bits en attente.
+    pub fn discard(&mut self) {
+        self.cache = 0;
+        self.count = 0;
+    }
+
+    /// Octets entiers en attente dans le cache.
+    pub fn buffered_bytes(&self) -> u32 {
+        self.count / BYTE_BITS
+    }
+
     /// Saute les bits restants de l'octet en cours.
     pub fn align(&mut self) {
         let extra = self.count % BYTE_BITS;

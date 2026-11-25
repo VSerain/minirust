@@ -84,10 +84,10 @@ pub const CORE1_PROGRAM: u32 = 11;
 
 /// Formats confiés à notre programme du cœur 1 plutôt qu'au décodeur d'origine (un bit par
 /// numéro d'origine). Version `etapes` : commande `coeur1`, le temps de le valider.
-/// Les fonctions `coeur1_wav` et `coeur1_mp3` (essais dans l'émulateur, sans console) partent
+/// Les fonctions `coeur1_wav`, `coeur1_mp3` et `coeur1_flac` (essais dans l'émulateur, sans console) partent
 /// avec ce format confié.
 static OURS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(
-    if cfg!(feature = "coeur1_wav") { 1 << 3 } else { 0 } | if cfg!(feature = "coeur1_mp3") { 1 << 0 } else { 0 },
+    if cfg!(feature = "coeur1_wav") { 1 << 3 } else { 0 } | if cfg!(feature = "coeur1_mp3") { 1 << 0 } else { 0 } | if cfg!(feature = "coeur1_flac") { 1 << 6 } else { 0 },
 );
 
 #[cfg_attr(not(feature = "etapes"), allow(dead_code))]

@@ -35,8 +35,11 @@ impl Source {
     fn open(entry: &Entry, volume: &mut Volume) -> Option<Source> {
         let mut file = File::new(entry);
         match Format::detect(entry, &mut file, volume)? {
-            // Formats confiés à notre programme du cœur 1 (`coeur1 wav|mp3 on`).
-            format if modules::is_ours(format) => OurCodec::open(format, file, volume).map(Source::Ours),
+            // Formats confiés à notre programme du cœur 1 (`coeur1 wav|mp3|flac on`). Un
+            // fichier qu'il refuse (FLAC à plus de deux voies…) passe par le décodeur d'origine.
+            format if modules::is_ours(format) => OurCodec::open(format, file, volume)
+                .map(Source::Ours)
+                .or_else(|| StockCodec::open(format, File::new(entry), volume).map(Source::Codec)),
             // Notre lecteur WAV s'arrête au 16 bits stéréo : le reste passe par le décodeur.
             Format::Wav => WavSource::open(file, volume).map(Source::Wav).or_else(|| {
                 StockCodec::open(Format::Wav, File::new(entry), volume).map(Source::Codec)

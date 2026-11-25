@@ -17,6 +17,8 @@ etapes = []
 coeur1_wav = []
 # Pareil pour le MP3 (décodeur Helix sur le cœur 1).
 coeur1_mp3 = []
+# Pareil pour le FLAC (notre décodeur en Rust, `decoders`, sur le cœur 1).
+coeur1_flac = []
 
 [dependencies]
 echo-sdk = { path = "../sdk" }

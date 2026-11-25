@@ -1,6 +1,6 @@
 //! Trame FLAC : en-tête, sous-blocs, puis recombinaison des voies.
 use super::bits::BitReader;
-use super::{subframe, Block, StreamInfo, MAX_BLOCK};
+use super::{subframe, Frame, StreamInfo, MAX_CHANNELS};
 use crate::{ByteSource, Error};
 
 const SYNC_HIGH: u32 = 0xFF;
@@ -45,8 +45,9 @@ impl<S: ByteSource> Header<'_, S> {
         Ok(self.byte()? << 8 | self.byte()?)
     }
 
-    /// Numéro de trame, codé comme de l'UTF-8 : le premier octet donne la longueur.
-    fn skip_coded_number(&mut self) -> Result<(), Error> {
+    /// Numéro de trame (ou du premier échantillon), codé comme de l'UTF-8 : le premier
+    /// octet donne la longueur, chaque octet suivant apporte 6 bits.
+    fn coded_number(&mut self) -> Result<u64, Error> {
         let first = self.byte()?;
         let extra = match (first as u8).leading_ones() {
             0 => 0,
@@ -54,10 +55,16 @@ impl<S: ByteSource> Header<'_, S> {
             ones if ones <= 7 => ones - 1,
             _ => return Err(Error::Corrupt),
         };
+        // Bits utiles du premier octet : ceux qui suivent le 0 de la marque de longueur.
+        let mut value = (first & (0x7F >> extra)) as u64;
         for _ in 0..extra {
-            self.byte()?;
+            let byte = self.byte()?;
+            if byte & 0xC0 != 0x80 {
+                return Err(Error::Corrupt);
+            }
+            value = value << 6 | (byte & 0x3F) as u64;
         }
-        Ok(())
+        Ok(value)
     }
 }
 
@@ -122,7 +129,7 @@ fn stereo_mode(code: u32) -> Result<Stereo, Error> {
 }
 
 /// Retrouve la gauche et la droite à partir des voies codées.
-fn recombine(mode: Stereo, block: &mut Block, count: usize) {
+fn recombine<const N: usize>(mode: Stereo, block: &mut [[i32; N]; MAX_CHANNELS], count: usize) {
     let (first, second) = block.split_at_mut(1);
     let pairs = first[0][..count].iter_mut().zip(second[0][..count].iter_mut());
     match mode {
@@ -138,23 +145,26 @@ fn recombine(mode: Stereo, block: &mut Block, count: usize) {
     }
 }
 
-pub fn decode<S: ByteSource>(bits: &mut BitReader<S>, info: StreamInfo, block: &mut Block) -> Result<usize, Error> {
+pub fn decode<S: ByteSource, const N: usize>(bits: &mut BitReader<S>, info: StreamInfo, block: &mut [[i32; N]; MAX_CHANNELS]) -> Result<Frame, Error> {
     let second = find_sync(bits)?;
     let mut header = Header { bits, crc: 0 };
     header.add(SYNC_HIGH);
     header.add(second);
     let sizes = header.byte()?;
     let format = header.byte()?;
-    header.skip_coded_number()?;
+    // Bit du bas de la marque : 0, trames de taille fixe, numérotées ; 1, taille variable,
+    // repérées par leur premier échantillon.
+    let number = header.coded_number()?;
     let count = block_size(sizes >> 4, &mut header)?;
     skip_rate(sizes & 0xF, &mut header)?;
     let expected = header.crc;
     if header.bits.read(8)? as u8 != expected {
         return Err(Error::Corrupt);
     }
-    if count > MAX_BLOCK {
+    if count > N {
         return Err(Error::Unsupported);
     }
+    let first = if second & 1 == 0 { number * info.block as u64 } else { number };
     let mode = stereo_mode(format >> 4)?;
     let depth = sample_bits(format >> 1 & 7, info)?;
 
@@ -177,5 +187,5 @@ pub fn decode<S: ByteSource>(bits: &mut BitReader<S>, info: StreamInfo, block: &
     recombine(mode, block, count);
     bits.align();
     bits.read(16)?; // CRC de la trame.
-    Ok(count)
+    Ok(Frame { count, first })
 }

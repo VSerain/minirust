@@ -100,6 +100,7 @@ pub const OPENED: u32 = 4;
 /// Formats, par leur numéro de décodeur d'origine.
 pub const FORMAT_MP3: u32 = 0;
 pub const FORMAT_WAV: u32 = 3;
+pub const FORMAT_FLAC: u32 = 6;
 
 pub fn get(word: u32) -> u32 {
     unsafe { core::ptr::read_volatile((BASE + 4 * word) as *const u32) }

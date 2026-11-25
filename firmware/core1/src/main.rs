@@ -11,6 +11,7 @@
 
 mod alloc;
 mod file;
+mod flac;
 mod mailbox;
 mod mp3;
 mod wav;
@@ -29,7 +30,7 @@ use mailbox::Channel;
 /// Annonce au cœur 0 que le programme tourne (comme les décodeurs d'origine).
 const READY: u32 = 1;
 const SECTIONS: usize = 5;
-/// Un décodage rend au plus 1152 trames (MP3, WAV) : il faut cette place dans l'anneau.
+/// Un décodage rend au plus 1152 trames (MP3, WAV, FLAC par tranches) : il faut cette place dans l'anneau.
 const BLOCK_WORDS: u32 = 2 * 1152;
 const SHIFT_16_BITS: u32 = 16;
 const SHIFT_24_BITS: u32 = 8;
@@ -59,6 +60,7 @@ fn result() -> &'static mut Result {
 enum Decoder {
     Wav(wav::Wav),
     Mp3(mp3::Mp3),
+    Flac(flac::Flac),
 }
 
 impl Decoder {
@@ -67,6 +69,7 @@ impl Decoder {
         match format {
             api::FORMAT_WAV => wav::Wav::open(size, result()).map(Decoder::Wav),
             api::FORMAT_MP3 => mp3::Mp3::open(size, result()).map(Decoder::Mp3),
+            api::FORMAT_FLAC => flac::Flac::open(size, result()).map(Decoder::Flac),
             _ => None,
         }
     }
@@ -75,6 +78,7 @@ impl Decoder {
         match self {
             Decoder::Wav(wav) => wav.decode(result()),
             Decoder::Mp3(mp3) => mp3.decode(result()),
+            Decoder::Flac(flac) => flac.decode(result()),
         }
     }
 
@@ -82,6 +86,7 @@ impl Decoder {
         match self {
             Decoder::Wav(wav) => wav.seek(position_ms, result()),
             Decoder::Mp3(mp3) => mp3.seek(position_ms, result()),
+            Decoder::Flac(flac) => flac.seek(position_ms, result()),
         }
     }
 }

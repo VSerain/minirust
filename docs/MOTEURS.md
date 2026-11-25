@@ -472,3 +472,15 @@ Deux pièges trouvés en chemin :
 
 Le cœur 1 est mis en sommeil (commande `PARK`) avant d'être arrêté, pour ne jamais être
 coupé au milieu d'un accès à la mémoire partagée.
+
+### FLAC sur le cœur 1 (25/11/2026)
+
+`firmware/core1/src/flac.rs`, sur notre décodeur en Rust (`firmware/decoders`, identique au
+bit près à ffmpeg). Le bloc d'échantillons (4608 par voie au plus, 36 Ko) est pris dans la
+réserve du C (`alloc`), libre puisqu'un morceau FLAC ne crée jamais le décodeur MP3. Les
+trames sont rendues par tranches de 1152. Le saut vise d'après la taille du fichier, se
+corrige par le numéro de la trame trouvée, puis décode jusqu'à l'échantillon voulu. Un FLAC
+refusé (plus de deux voies) repasse par le décodeur d'origine.
+
+Émulateur : lecture et saut identiques au bit près au décodeur d'origine (44,1 et 48 kHz).
+Vrai lecteur (`coeur1 flac on`) : lecture, saut, égaliseur et enchaînement validés à l'écoute.
