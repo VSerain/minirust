@@ -115,8 +115,7 @@ pub fn load(id: u32) -> bool {
     let entry = &directory[HEADER_BYTES + id as usize * ENTRY_BYTES..];
     let (code_at, code_len, data_at, data_len) = (le32(entry), le32(&entry[4..]), le32(&entry[8..]), le32(&entry[12..]));
     // Le décodeur suppose ses variables à zéro : il ne doit rien hériter du précédent.
-    // Sauf la boîte noire, en fin de RAM.
-    unsafe { core::ptr::write_bytes(core1::CODE as *mut u8, 0, (super::core1_api::BLACK_BOX - core1::CODE) as usize) };
+    unsafe { core::ptr::write_bytes(core1::CODE as *mut u8, 0, core1::RAM_BYTES) };
     if code_len == 0 || !copy(&host, code_at, code_len, core1::CODE) || !copy(&host, data_at, data_len, core1::DATA) {
         return false;
     }

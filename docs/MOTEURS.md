@@ -451,3 +451,24 @@ première piste.
 - **Le volume réglé par l'utilisateur reste dans les DAC** (immédiat, sans délai d'anneau). Le
   cœur 1 aura un gain numérique réservé aux fondus (pause, saut, changement de morceau), au
   ReplayGain et, si nécessaire, au Bluetooth, dont le son ne passe pas par les DAC.
+
+### MP3 sur le cœur 1, vrai lecteur (24-25/11/2026)
+
+Version `etapes`, console `coeur1 mp3 on`, son par les DAC et en Bluetooth : lecture,
+enchaînement des morceaux, avance et retour rapides, changement d'égaliseur, tout s'entend
+comme prévu. Le DMA lit bien la RAM du cœur 1 (canal 5, maître AHB 0). Le WAV sur le cœur 1
+n'a pas encore été essayé sur le vrai lecteur.
+
+Deux pièges trouvés en chemin :
+
+- **Gel au changement de morceau** : la pile du cœur 0 (40 Ko, 0x03079000-0x03083000)
+  descendait jusqu'à 49 Ko et écrasait la table des interruptions, en fin de code. L'état du
+  lecteur (`Context`) vit désormais dans une variable statique : 27,9 Ko au plus, mesuré sur
+  le vrai lecteur par la commande console `pile`. À surveiller après tout ajout de grosses
+  variables locales (plus gros cadres : `Player::start` 6,3 Ko, `library::update` 4,6 Ko).
+- **Allumer le cœur 1 trop tôt** (`core1::hold`, avant d'ouvrir le stockage) laisse le vrai
+  lecteur écran noir ; après, aucun souci. Le trou RST efface toute la RAM, celle du cœur 1
+  comprise : une « boîte noire » en RAM ne survit pas à un redémarrage.
+
+Le cœur 1 est mis en sommeil (commande `PARK`) avant d'être arrêté, pour ne jamais être
+coupé au milieu d'un accès à la mémoire partagée.

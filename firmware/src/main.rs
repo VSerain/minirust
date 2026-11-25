@@ -72,10 +72,6 @@ fn run() -> ! {
     // Version de diagnostic : chaque étape du lancement d'un morceau s'écrit en bas.
     #[cfg(feature = "etapes")]
     engine::trace::show_with(ui::components::step_line::draw, ui::components::step_line::draw_values, ui::components::step_line::draw_status);
-    // Boîte noire suspendue : allumer la RAM du cœur 1 dès le démarrage a empêché le vrai
-    // lecteur de démarrer (24/11/2026).
-    // #[cfg(feature = "etapes")]
-    // ui::console::start_black_box();
     #[cfg(feature = "etapes")]
     ui::console::paint_stack();
     #[cfg(feature = "etapes")]
