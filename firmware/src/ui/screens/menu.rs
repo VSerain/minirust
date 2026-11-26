@@ -80,6 +80,9 @@ pub enum Entry {
     Formats,
     /// Retour aux réglages d'usine, après confirmation.
     Reset,
+    /// Mode debug (version `etapes`) : Lecture l'allume ou l'éteint.
+    #[cfg(feature = "etapes")]
+    Debug,
 }
 
 pub struct Item {
@@ -189,6 +192,13 @@ impl Right {
             Entry::Info => Right::Lines { count: VISIBLE_ROWS, labels: info_lines(ctx) },
             Entry::Formats => Right::Lines { count: FORMATS.len(), labels: core::array::from_fn(|i| FORMATS.get(i).map_or(Label::EMPTY, |line| Label::ascii(line))) },
             Entry::VolumeLimit | Entry::Clock | Entry::SetTime | Entry::BluetoothSearch | Entry::BluetoothPaired | Entry::Reset => Right::Empty,
+            #[cfg(feature = "etapes")]
+            Entry::Debug => {
+                let mut labels = [Label::EMPTY; VISIBLE_ROWS];
+                labels[0] = Label::ascii(if crate::ui::debug_overlay::is_on() { b"Actif" } else { b"Coupe" });
+                labels[1] = Label::ascii(b"Lecture: changer");
+                Right::Lines { count: 2, labels }
+            }
         }
     }
 }
@@ -328,6 +338,8 @@ impl MenuScreen {
             Entry::Clock => clock::run(ctx),
             Entry::SetTime => time_setting::run(ctx),
             Entry::Info | Entry::Formats => {}
+            #[cfg(feature = "etapes")]
+            Entry::Debug => crate::ui::debug_overlay::toggle(),
             Entry::Reset => {
                 if ctx.confirm_over(RESET_QUESTION, |ctx| render_all(&*self, &mut ctx.pack)) {
                     ctx.restore_defaults();

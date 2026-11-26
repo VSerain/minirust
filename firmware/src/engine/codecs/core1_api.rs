@@ -18,7 +18,7 @@
 /// Début de la mémoire partagée, après le code (128 Ko) et les données (96 Ko) du cœur 1.
 pub const BASE: u32 = 0x0103_8000;
 pub const MAGIC: u32 = u32::from_le_bytes(*b"EC1A");
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const HEADER_BYTES: u32 = 0x1000;
 
 /// Anneau du son : 64 Ko, 8 192 trames (~0,19 s à 44,1 kHz).
@@ -65,9 +65,13 @@ pub const W_DURATION_MS: u32 = 17;
 /// Valeur de `PCM_WRITE` où commence le son du dernier `OPEN` ou `SEEK` : le cœur 0 y amène
 /// `PCM_READ` quand la commande est faite, pour abandonner l'ancien son.
 pub const W_PCM_START: u32 = 18;
-/// Cœur 1, mesures : blocs décodés, et temps passé à décoder et traiter (µs, compteur libre).
+/// Cœur 1, mesures (compteurs libres, qui reviennent à zéro) : blocs décodés ; cycles passés à
+/// décoder et traiter ; son compteur de cycles, relevé à chaque tour de boucle ; trames de son
+/// rendues. Le cœur 0 en tire la charge (`charge`) sans connaître la fréquence du cœur 1.
 pub const W_BLOCKS: u32 = 19;
-pub const W_WORK_US: u32 = 20;
+pub const W_WORK_CYCLES: u32 = 20;
+pub const W_NOW_CYCLES: u32 = 21;
+pub const W_FRAMES: u32 = 22;
 /// Arguments de la commande (cœur 0).
 pub const W_ARGS: u32 = 32;
 pub const ARGS: u32 = 32;

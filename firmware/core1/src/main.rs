@@ -35,6 +35,43 @@ const BLOCK_WORDS: u32 = 2 * 1152;
 const SHIFT_16_BITS: u32 = 16;
 const SHIFT_24_BITS: u32 = 8;
 
+/// SysTick du cœur, propre à chaque cœur : il mesure la charge. Le RKnano n'a pas le compteur
+/// de cycles du DWT (son `DWT_CTRL` vaut 0x4F000000, `NOCYCCNT` levé). SysTick compte à
+/// rebours sur 24 bits à la vitesse du cœur, sans interruption : il fait le tour en un peu
+/// plus de 0,1 s à 144 MHz, et `cycles` doit donc être appelé plus souvent (chaque tour de
+/// boucle, et autour de chaque décodage).
+const SYST_CSR: u32 = 0xE000_E010;
+const SYST_RVR: u32 = 0xE000_E014;
+const SYST_CVR: u32 = 0xE000_E018;
+/// Horloge du cœur, compteur lancé, sans interruption.
+const SYST_CORE_CLOCK_ENABLE: u32 = 0b101;
+const SYST_MASK: u32 = 0xFF_FFFF;
+
+/// Dernière valeur lue de SysTick, et cycles cumulés.
+static mut SYST_LAST: u32 = 0;
+static mut CYCLES: u32 = 0;
+
+/// Cycles du cœur depuis `start_cycle_counter`, sur 32 bits (ils reviennent à zéro).
+fn cycles() -> u32 {
+    unsafe {
+        let now = core::ptr::read_volatile(SYST_CVR as *const u32) & SYST_MASK;
+        let last = core::ptr::replace(core::ptr::addr_of_mut!(SYST_LAST), now);
+        let total = &mut *core::ptr::addr_of_mut!(CYCLES);
+        *total = total.wrapping_add(last.wrapping_sub(now) & SYST_MASK);
+        *total
+    }
+}
+
+fn start_cycle_counter() {
+    unsafe {
+        core::ptr::write_volatile(SYST_CSR as *mut u32, 0);
+        core::ptr::write_volatile(SYST_RVR as *mut u32, SYST_MASK);
+        core::ptr::write_volatile(SYST_CVR as *mut u32, 0);
+        core::ptr::write_volatile(SYST_CSR as *mut u32, SYST_CORE_CLOCK_ENABLE);
+        SYST_LAST = core::ptr::read_volatile(SYST_CVR as *const u32) & SYST_MASK;
+    }
+}
+
 /// Fiche de résultat d'un décodeur : position, durée, débit, bits, fréquence, puis l'adresse
 /// du son et son nombre de trames. Le son : 16 bits en un mot par trame (gauche dans les 16
 /// bits du bas), ou 24 bits sur trois octets, gauche puis droite.
@@ -181,6 +218,9 @@ impl Engine {
             return false;
         }
         let Some(decoder) = self.decoder.as_mut() else { return false };
+        // Compté comme travail : le décodage (attente d'octets du fichier comprise), le
+        // traitement et l'écriture dans l'anneau.
+        let started = cycles();
         if !decoder.decode() {
             api::set(api::W_STATUS, api::ENDED);
             return true;
@@ -222,6 +262,8 @@ impl Engine {
         api::fence();
         api::set(api::W_PCM_WRITE, write.wrapping_add(2 * frames as u32));
         api::set(api::W_BLOCKS, api::get(api::W_BLOCKS).wrapping_add(1));
+        api::set(api::W_FRAMES, api::get(api::W_FRAMES).wrapping_add(frames as u32));
+        api::set(api::W_WORK_CYCLES, api::get(api::W_WORK_CYCLES).wrapping_add(cycles().wrapping_sub(started)));
         true
     }
 }
@@ -242,10 +284,12 @@ pub unsafe extern "C" fn reset() -> ! {
     api::set(api::W_VERSION, api::VERSION);
     api::fence();
     api::set(api::W_MAGIC, api::MAGIC);
+    start_cycle_counter();
     mailbox::open();
     mailbox::send(Channel::Control, READY, 0);
     let mut engine = Engine { decoder: None, equalizer: None };
     loop {
+        api::set(api::W_NOW_CYCLES, cycles());
         engine.command();
         engine.work();
     }

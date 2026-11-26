@@ -335,6 +335,10 @@ impl Context {
 
     /// Texte dans la langue choisie.
     pub fn text(&self, text: Text) -> Label {
+        #[cfg(feature = "etapes")]
+        if text.0 == Text::DEBUG_MODE.0 {
+            return Label::ascii(b"Mode debug");
+        }
         texts::load(text, self.settings.language)
     }
 

@@ -48,7 +48,10 @@ const DATE_TIME: &[Item] = &[
     },
 ];
 
-pub const ITEMS: &[Item] = &[
+/// Les entrées, dans l'ordre de l'origine, puis `extra`.
+macro_rules! items {
+    ($($extra:expr),*) => {
+        &[
     Item { label: Text(297), icon: Image::IconBluetooth, entry: Entry::Submenu(BLUETOOTH) },
     Item { label: Text(303), icon: Image::IconScreen, entry: Entry::Submenu(SCREEN) },
     Item { label: Text(318), icon: Image::IconPower, entry: Entry::Submenu(POWER) },
@@ -62,4 +65,13 @@ pub const ITEMS: &[Item] = &[
     Item { label: Text(371), icon: Image::IconInfo, entry: Entry::Info },
     Item { label: Text(372), icon: Image::IconFormats, entry: Entry::Formats },
     Item { label: Text(373), icon: Image::IconReset, entry: Entry::Reset },
-];
+    $($extra),*
+        ]
+    };
+}
+
+#[cfg(not(feature = "etapes"))]
+pub const ITEMS: &[Item] = items!();
+/// Version `etapes` : le mode debug en dernier.
+#[cfg(feature = "etapes")]
+pub const ITEMS: &[Item] = items!(Item { label: Text::DEBUG_MODE, icon: Image::IconInfo, entry: Entry::Debug });

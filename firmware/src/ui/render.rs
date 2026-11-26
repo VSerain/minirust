@@ -54,6 +54,11 @@ impl Dirty {
         dirty
     }
 
+    #[cfg_attr(not(feature = "etapes"), allow(dead_code))]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     pub fn add(&mut self, rect: Rect) {
         let mut rect = rect.intersect(Rect::SCREEN);
         if rect.is_empty() {

@@ -20,6 +20,10 @@ pub const LANGUAGE_FRENCH: u8 = 5;
 pub struct Text(pub u16);
 
 impl Text {
+    /// « Mode debug » (version `etapes`) : pas dans les textes d'origine, écrit par
+    /// `Context::text`.
+    #[cfg(feature = "etapes")]
+    pub const DEBUG_MODE: Text = Text(u16::MAX);
     pub const MUSIC_PLAYBACK: Text = Text(0);
     pub const BROWSE_FILES: Text = Text(3);
     pub const NO_CARD: Text = Text(85);

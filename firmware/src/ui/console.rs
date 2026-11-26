@@ -126,6 +126,11 @@ pub fn watch_stuck_loop(pc: u32, lr: u32) {
     usb::poll();
 }
 
+/// Compteurs du cœur 1 au `charge` précédent : cycles, travail, trames (et fréquence).
+/// Ses cycles (SysTick, ~348 millions par seconde sur le vrai lecteur) font le tour de
+/// 32 bits en ~12 s : deux `charge` doivent être plus rapprochés.
+static mut LAST_LOAD: [u32; 4] = [0; 4];
+
 /// Pile du cœur 0 (`link.x`) : du bas, où elle déborderait sur la fin du code, au haut.
 const STACK_BOTTOM: u32 = 0x0307_9000;
 const STACK_TOP: u32 = 0x0308_3000;
@@ -145,7 +150,7 @@ pub fn paint_stack() {
 }
 
 /// Plus grande profondeur de pile atteinte depuis le démarrage, en octets.
-fn stack_used() -> u32 {
+pub fn stack_used() -> u32 {
     let mut at = STACK_BOTTOM;
     while at < STACK_TOP && unsafe { core::ptr::read_volatile(at as *const u32) } == STACK_PAINT {
         at += 4;
@@ -224,7 +229,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | coeur1 wav|mp3|flac on|off | ecritest");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | charge | coeur1 wav|mp3|flac on|off | ecritest");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -241,6 +246,24 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
         },
         b"etat" => state(ctx, &mut reply),
+        // Charge du cœur 1 depuis le `charge` précédent : part du temps passé à décoder et
+        // traiter, et cycles par seconde de son (la fréquence que le décodage demande).
+        b"charge" => {
+            use crate::engine::codecs::core1_api as api;
+            let now = [api::get(api::W_NOW_CYCLES), api::get(api::W_WORK_CYCLES), api::get(api::W_FRAMES), api::get(api::W_HERTZ)];
+            let last = unsafe { &mut *core::ptr::addr_of_mut!(LAST_LOAD) };
+            let (total, work, frames) = (now[0].wrapping_sub(last[0]), now[1].wrapping_sub(last[1]), now[2].wrapping_sub(last[2]));
+            let restarted = now[2] < last[2];
+            *last = now;
+            // Le cœur 1 est rechargé à chaque morceau : ses compteurs repartent de zéro.
+            if restarted {
+                reply.push(b"charge : nouveau morceau depuis le dernier releve, refaire `charge`");
+                return reply.send();
+            }
+            let permille = if total == 0 { 0 } else { (work as u64 * 1000 / total as u64) as u32 };
+            let per_second = if frames == 0 { 0 } else { (work as u64 * now[3] as u64 / frames as u64 / 1000) as u32 };
+            reply.push(b"charge coeur 1 : ").decimal(permille / 10).push(b",").decimal(permille % 10).push(b" % sur ").decimal(total / 1000).push(b" k cycles, ").decimal(per_second).push(b" k cycles par seconde de son, ").decimal(frames).push(b" trames");
+        }
         b"pile" => {
             reply.push(b"pile : au plus ").decimal(stack_used()).push(b" octets sur ").decimal(STACK_TOP - STACK_BOTTOM);
         }

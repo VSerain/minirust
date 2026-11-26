@@ -116,13 +116,28 @@ impl Exec {
 }
 
 #[cfg(feature = "etapes")]
+pub use stats::last_report;
+
+#[cfg(feature = "etapes")]
 mod stats {
     use super::{Task, COUNT};
     use crate::engine::trace;
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use echo_sdk::clock;
 
     const REPORT_MS: u32 = 2000;
     const US_PER_MS: u32 = 1000;
+
+    /// Dernier relevé : sommeil (16 bits du haut) et fenêtre (16 bits du bas), en ms ; et le
+    /// nombre de relevés faits. Pour le mode debug (`ui::debug_overlay`).
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    static REPORTS: AtomicU32 = AtomicU32::new(0);
+
+    /// Numéro du dernier relevé, sommeil et fenêtre en ms.
+    pub fn last_report() -> (u32, u32, u32) {
+        let last = LAST.load(Relaxed);
+        (REPORTS.load(Relaxed), last >> 16, last & 0xFFFF)
+    }
 
     pub struct Stats {
         /// Temps cumulé de chaque tâche depuis le dernier relevé, en µs.
@@ -175,6 +190,8 @@ mod stats {
             values[2 * COUNT + 2] = self.runs;
             values[2 * COUNT + 3] = window / US_PER_MS;
             trace::status("TACHES CONS SON TOUCH BT MIN BATT POCH (ms, max us) DORT HORS TOURS FEN", &values);
+            LAST.store((self.slept / US_PER_MS) << 16 | (window / US_PER_MS).min(0xFFFF), Relaxed);
+            REPORTS.fetch_add(1, Relaxed);
             *self = Stats::new();
             self.window_started = now;
         }

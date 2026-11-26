@@ -73,8 +73,16 @@ pub fn run(ctx: &mut Context, screen: &mut dyn Screen) {
         }
         was_on = on;
         status_bar::publish(ctx.settings.volume, ctx.player.is_active());
+        #[cfg(feature = "etapes")]
+        if crate::ui::debug_overlay::take_erase() {
+            dirty.add(status_bar::BAR);
+        }
         if on {
+            #[cfg(feature = "etapes")]
+            let covered = !dirty.is_empty();
             render(&View(screen), &mut dirty, &mut ctx.pack);
+            #[cfg(feature = "etapes")]
+            crate::ui::debug_overlay::draw(covered);
         }
         #[cfg(feature = "etapes")]
         if ctx.take_capture_request() {

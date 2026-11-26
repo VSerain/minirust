@@ -484,3 +484,24 @@ refusé (plus de deux voies) repasse par le décodeur d'origine.
 
 Émulateur : lecture et saut identiques au bit près au décodeur d'origine (44,1 et 48 kHz).
 Vrai lecteur (`coeur1 flac on`) : lecture, saut, égaliseur et enchaînement validés à l'écoute.
+
+### Charge des cœurs, vrai lecteur (25-26/11/2026)
+
+MP3 et FLAC passent d'office par notre programme du cœur 1 (commande `coeur1` pour revenir à
+l'origine, version `etapes`).
+
+- **Pas de compteur de cycles** : `DWT_CTRL` vaut 0x4F000000 (`NOCYCCNT` levé). Le cœur 1
+  mesure son travail avec son SysTick (24 bits, sans interruption, étendu sur 32 bits par
+  logiciel). Il avance d'environ 348 millions par seconde, régulièrement, alors que le cœur 0
+  annonce 232 MHz : horloge du cœur 1 à confirmer. La charge est un rapport, juste quelle
+  que soit cette fréquence. Les 32 bits font le tour en ~12 s.
+- **Mesures** (câble USB branché, console active) :
+
+| | Cœur 0 | Cœur 1 | Pile du cœur 0 au plus |
+|---|---|---|---|
+| MP3 320 kbit/s | ~10 % (écran allumé) | 12,5 % | 26,5 Ko / 40 Ko |
+| FLAC 16 bits 44,1 kHz | ~5 % éteint, ~9,5 % allumé | 12 % | 29,2 Ko / 40 Ko |
+| Avance rapide (FLAC) | ~19 % | 9 à 11 % | — |
+
+- **Mode debug** (version `etapes`, Réglages système, dernière entrée, non enregistré) : ligne
+  `C0 x% C1 y% Pz K/40K` en haut de l'écran, refaite toutes les 2 s (`ui/debug_overlay.rs`).
