@@ -1,3 +1,5 @@
+<p align="center"><img src="site/logo.svg" alt="minirust logo" width="128"></p>
+
 # minirust
 
 *[Français](README.md) · English*
