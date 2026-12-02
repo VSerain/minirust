@@ -63,6 +63,10 @@ Quelques différences sont voulues : médiathèque commune à la mémoire intern
 titres plutôt que noms de fichiers, listes `.m3u` dans la médiathèque. La liste complète est
 dans `docs/ROADMAP_FIRMWARE.md`.
 
+> **Fidèle à l'origine jusqu'au tag `parite-origine`.** Jusque-là, le firmware refait
+> l'origine à l'identique ; après, il s'en éloigne volontairement. Pour un lecteur qui se
+> comporte comme celui de Snowsky, construis ce tag : `git checkout parite-origine`.
+
 ### Ce qui vient du firmware d'origine
 
 Les images, la police, les textes et une partie des décodeurs sont extraits de **ta** copie

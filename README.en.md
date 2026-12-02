@@ -66,6 +66,10 @@ A few differences are intended: one media library for internal memory and SD car
 rather than file names, `.m3u` playlists in the library. The full list is in
 `docs/ROADMAP_FIRMWARE.md`.
 
+> **Faithful to stock up to the `parite-origine` tag.** Until then, the firmware recreates
+> the stock one as closely as possible; from there on, it deliberately goes its own way.
+> For a player that behaves like Snowsky's, build that tag: `git checkout parite-origine`.
+
 ### What comes from the stock firmware
 
 Images, font, texts and some of the decoders are extracted from **your** copy of the

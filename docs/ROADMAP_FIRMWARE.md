@@ -4,6 +4,17 @@ Objectif : retrouver toutes les fonctions du firmware d'origine dans `firmware/`
 en s'appuyant sur `sdk/`. Méthode : implémenter une fonction, puis la comparer au
 firmware d'origine dans l'émulateur (écran, trames, son mesuré).
 
+## Deux époques : fidèle à l'origine, puis au-delà
+
+**Jusqu'au tag `parite-origine`** (commit `2caf811`), le but était de refaire l'origine à
+l'identique ; les quelques écarts de cette époque sont marqués « Choix voulu » dans le
+tableau ci-dessous. Ce tag est le point de repère pour qui veut un firmware qui se
+comporte comme celui de Snowsky.
+
+**Après ce tag**, le firmware s'en éloigne délibérément : nouvelles fonctions, interface
+et comportements propres. Le tableau « État » décrit l'époque fidèle ; les changements
+qui suivent sont notés dans « Au-delà de l'origine », plus bas.
+
 ## État
 
 Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateur. Les textes de
@@ -81,6 +92,12 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 | Initialisation des DAC : broches GPIO2.0-2 dans l'ordre de l'origine (GPIO2.0 retombe après la table), table I2C identique, échantillons identiques bit pour bit à l'origine | fait ; l'écart de 0,7 dB d'une ancienne mesure n'existe plus. Non reproduit : l'impulsion de GPIO2.0-1 au démarrage du lecteur, et le volume 0x5C écrit brièvement avant le bon |
 | Émulateur : interpréteur à 25-40 ns par instruction ; un cache d'instructions décodées donnerait plus de marge | facultatif, plus de coupures sous Firefox |
 | Décodeurs réécrits en Rust | FLAC écrit, identique à ffmpeg, pas encore branché |
+
+## Au-delà de l'origine
+
+Ce qui change après le tag `parite-origine`, volontairement différent du firmware d'origine.
+
+Rien encore.
 
 ## Performance comparée à l'origine
 
