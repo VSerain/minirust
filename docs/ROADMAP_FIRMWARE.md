@@ -96,13 +96,13 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 ## Au-delà de l'origine
 
 Ce qui change après le tag `parite-origine`, volontairement différent du firmware d'origine.
-But en cours : plus aucun contenu du firmware d'origine dans l'image (décodeurs, images,
-polices, textes), pour qu'elle puisse être redistribuée.
+Fait : plus aucun contenu du firmware d'origine dans l'image (décodeurs, images, polices,
+textes) ; elle peut être redistribuée.
 
 | Domaine | Changement | État |
 |---|---|---|
 | Formats | MP3, FLAC et WAV seulement, tous par notre programme du cœur 1 (sauf le WAV 16 bits stéréo, lu par le cœur 0). AAC, OGG, WMA, APE, DFF et DSF retirés avec les décodeurs d'origine : leurs fichiers n'apparaissent plus. Tags MP4, ASF, APE et DSF retirés avec eux | fait ; 139 captures identiques à `parite-origine` dans l'émulateur ; WAV 24 bits et mono vérifiés au son. À essayer sur le vrai lecteur : WAV 24 bits et mono, qui passaient par le décodeur d'origine |
-| Images | interface dessinée par le code, un seul thème | à faire |
+| Images | dessinées par le code (`src/resources/drawings.rs`) : fonds unis, rectangles arrondis, icônes monochromes, aux tailles des images d'origine. Un seul thème, sombre ; l'entrée « Thème » est retirée. Bobines fixes. Légendes des modes de touches laissées vides. La construction n'a plus besoin du firmware officiel | fait ; tous les parcours revus dans l'émulateur. Menus : -42 % de travail du cœur 0, plus aucune lecture de la mémoire pour l'affichage. Base provisoire, avant la refonte de l'interface |
 | Polices | Fusion Pixel Font 12 px (interface, secours GNU Unifont) et 10 px (petite police, secours 8 px), licence OFL, dans `firmware/fonts/`. Chinois et japonais couverts. Un peu plus étroites : les libellés coupés en montrent davantage | fait ; tous les écrans revus dans l'émulateur |
 | Textes | français et anglais, écrits dans `src/resources/texts.rs` avec nos mots ; les 19 autres langues retirées. Un réglage enregistré en anglais le reste, toute autre langue passe en français. Écran « Formats audio » limité à FLAC, WAV et MP3 | fait ; menus revus dans l'émulateur |
 

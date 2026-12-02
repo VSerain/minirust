@@ -1,24 +1,21 @@
-//! Ressources : images, police et textes.
+//! Ressources : images, polices et textes, tous propres à ce firmware.
 //!
 //! Cette couche isole l'interface de leur provenance : un écran demande
-//! `Image::HomeFiles` ou `Text::Yes`, jamais un numéro ou une adresse. Pour remplacer
-//! ce qui vient du firmware d'origine, seul ce dossier est à changer :
+//! `Image::HomeFiles` ou `Text::Yes`, jamais un numéro ou une adresse.
 //!
-//! - `ids.rs` : la liste des images et leur numéro dans le pack d'origine ;
-//! - `rock.rs` : la lecture du format de pack d'origine ;
+//! - `ids.rs` : la liste des images ;
+//! - `drawings.rs` : leur dessin, fait par le code ;
+//! - `pack.rs` : leur envoi à l'écran ;
 //! - `glyphs.rs` : les polices, libres, indexées par Unicode (`firmware/fonts/`) ;
-//! - `texts.rs` : les textes de l'interface, dans chaque langue.
-//!
-//! Les fichiers eux-mêmes sont visibles dans `src/stock/`, voir son README. Si l'image
-//! firmware ne les contient pas, le firmware démarre quand même sur la police de
-//! secours, avec des aplats à la place des images.
+//! - `texts.rs` : les textes de l'interface, en français et en anglais.
 
 pub mod console_font;
 pub mod glyphs;
 pub mod ids;
-mod rock;
+pub mod drawings;
+mod pack;
 pub mod texts;
 
 pub use ids::Image;
-pub use rock::Pack;
+pub use pack::Pack;
 pub use texts::Text;

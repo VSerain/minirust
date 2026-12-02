@@ -1,7 +1,7 @@
 target/
 *.IMG
 out/
-# Contenu extrait du firmware d'origine : appartient à FiiO, jamais dans git
+# Ancienne extraction du firmware d'origine (outil retiré) : appartient à FiiO, jamais dans git
 firmware/src/stock/
 
 # Cache Python des outils

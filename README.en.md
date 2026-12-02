@@ -30,7 +30,7 @@ Code comments and the documents in `docs/` are written in French.
 | `firmware/core1/` | our program for the second core: MP3 (Helix) and FLAC decoding, equalizer |
 | `firmware/decoders/` | decoders written in Rust (FLAC), with no hardware dependency |
 | `diag/` | a minimal diagnostic firmware; see `diag/README.md` |
-| `tools/` | stock firmware extraction, packing, loading over USB, flashing |
+| `tools/` | fonts, packing, loading over USB, flashing |
 | `docs/HARDWARE_API.md` | the hardware reference, for writing your own firmware |
 | `docs/ROADMAP_FIRMWARE.md` | what is done, what is left, and intended differences from stock |
 | `docs/MOTEURS.md` | audio on the two cores: design and measurements |
@@ -42,24 +42,24 @@ The `crates/…` paths and test tools (`tools/parcours.py`, `tools/perfdiff.py`,
 
 - Rust with the `thumbv7m-none-eabi` target: `rustup target add thumbv7m-none-eabi`
 - `arm-none-eabi-binutils` (`objcopy`, `size`) and Python 3
-- **your own copy** of the official update (`HIFIEC40.IMG` for the 8 GB model,
-  `MINIV400.IMG` for the 512 MB one), downloaded from Snowsky. It is not in this repository
-  and must not be.
+
+The official update is no longer needed to build: keep it only to put the stock firmware
+back (`HIFIEC40.IMG` for the 8 GB model, `MINIV400.IMG` for the 512 MB one, from Snowsky).
 
 ## Building
 
 ```sh
-cp PATH/TO/HIFIEC40.IMG .   # once: its images get extracted
 ./firmware/build.sh
 ```
 
 This produces `firmware/HIFIRUST.IMG` (8 GB) and `firmware/MINIRUST.IMG` (512 MB), plus a
 diagnostic build in `firmware/etapes/` (serial console over USB, debug mode).
 
-The firmware recreates the stock interface and behaviour: file browser, media library
-(artists, albums, genres, `.m3u` playlists, shuffle), playback screen with cover art and
-lyrics, equalizers including a custom one, filter, gain, balance, themes, clock, Bluetooth,
-USB storage, playback resume. MP3, FLAC and WAV are decoded by our second-core program;
+The firmware has the features of the stock one: file browser, media library (artists,
+albums, genres, `.m3u` playlists, shuffle), playback screen with cover art and lyrics,
+equalizers including a custom one, filter, gain, balance, clock, Bluetooth, USB storage,
+playback resume. Its interface is drawn by the code, in a plain style until it is
+redesigned. MP3, FLAC and WAV are decoded by our second-core program;
 other formats are not played.
 
 A few differences are intended: one media library for internal memory and SD card, titles
@@ -70,13 +70,12 @@ rather than file names, `.m3u` playlists in the library. The full list is in
 > the stock one as closely as possible; from there on, it deliberately goes its own way.
 > For a player that behaves like Snowsky's, build that tag: `git checkout parite-origine`.
 
-### What comes from the stock firmware
+### Nothing comes from the stock firmware
 
-Images are still extracted from **your** copy of the official firmware
-(`tools/extract_stock.py`, into `firmware/src/stock/`, ignored by git). The `.IMG` files you
-build therefore contain them: **keep them for your own use, do not redistribute them**.
-Decoders, fonts and texts no longer come from stock: the fonts are free (`firmware/fonts/`,
-OFL license), the texts, in French and English, are in the code.
+The `.IMG` files you build contain only this repository: our code, our drawings, our texts
+in French and English, and free fonts (`firmware/fonts/`, OFL license). They can be shared.
+The `parite-origine` tag, however, still builds from your copy of the official firmware,
+and its images must not be redistributed.
 
 ## Trying it on a real player
 

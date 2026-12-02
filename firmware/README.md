@@ -23,7 +23,6 @@ Trois couches, qui ne se mélangent pas :
 src/
   main.rs              démarrage et enchaînement des écrans
   resources/           d'où viennent images, polices et textes
-  stock/               tout ce qui vient du firmware d'origine, en fichiers (voir son README)
   engine/
     storage/           FAT32, fichiers, supports, dossiers, réglages
     codecs/            décodeurs : format d'un fichier, dialogue avec le cœur 1
@@ -38,16 +37,16 @@ decoders/              décodeurs écrits en Rust (FLAC), testés sur PC, pas en
 fonts/                 polices libres, au format du firmware (voir son README)
 ```
 
-## Remplacer ce qui vient de l'origine
+## Changer l'apparence
 
-- Une image : modifie le PNG dans `src/stock/images/` et relance `build.sh`.
-- Toutes les images : seul `src/resources/` est à changer.
+- Les images : `src/resources/drawings.rs`, une courte liste de formes par image (aplats,
+  rectangles arrondis, icônes en points, texte). Les couleurs y sont aussi, et
+  `src/ui/theme.rs` reprend celles que le code des écrans utilise.
 - Les textes, français et anglais : `src/resources/texts.rs`.
 - Les polices : `fonts/`, refaites par `../tools/make_fonts.py` (voir `fonts/README.md`).
 
-L'image produite contient des éléments FiiO : garde-la pour ton usage, ne la redistribue pas.
-Sans `src/stock/`, le firmware démarre quand même, avec des aplats. Les décodeurs ne viennent
-plus de l'origine : MP3, FLAC et WAV sont lus par notre programme du cœur 1 (`core1/`).
+Rien ne vient du firmware d'origine : MP3, FLAC et WAV sont lus par notre programme du
+cœur 1 (`core1/`), et l'image produite peut être partagée.
 
 **Pas encore sûr sur un vrai lecteur** : l'image a la taille, l'en-tête et le CRC d'une vraie
 mise à jour, mais le code n'a jamais tourné sur du matériel. Commencer par `../diag/`, et

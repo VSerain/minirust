@@ -1,26 +1,23 @@
 #!/usr/bin/env python3
 """Packs a linked firmware ELF into an RKnano .IMG the emulator can boot.
-usage: pack_firmware.py firmware.elf OUT.IMG [STOCK_DIR]
+usage: pack_firmware.py firmware.elf OUT.IMG
 
-Without STOCK_DIR, the image holds only the code (diag/ uses this), still padded and CRC'd.
+With the MINIRUST_CORE1 variable (the folder of our core 1 program, see firmware/build.sh),
+this is the firmware: the image also holds that program and our fonts (firmware/fonts), and
+MINIRUST.IMG is written next to OUT.IMG, the same image for the 512 MB model. Without it,
+the image holds only the code (diag/ uses this), still padded and CRC'd.
 
-With STOCK_DIR, also writes MINIRUST.IMG next to OUT.IMG: the same image for the 512 MB model.
-
-STOCK_DIR is what extract_stock.py produced: the images are built from those files.
-Fonts come from firmware/fonts (see its README); texts are in the firmware code. Audio is decoded by our core 1 program (firmware/core1), taken from the folder named
-by the MINIRUST_CORE1 variable. The result contains FiiO content: fine for personal use,
-not to redistribute.
+Nothing in the image comes from the stock firmware: images are drawn by the code, texts
+are in the code, fonts are free.
 
 Size, build date and CRC follow stock images, but it is NOT safe to flash on a player yet:
 see "Avant tout essai sur un vrai lecteur" in docs/ROADMAP_FIRMWARE.md.
 """
-import gzip, json, shutil, struct, subprocess, sys, tempfile, time, os, zlib
+import gzip, shutil, struct, subprocess, sys, tempfile, time, os
 LOAD_BASE, CODE_EXEC, DATA_EXEC = 0x03050000, 0x03050000, 0x03004000
 TABLE, MODULES = 0x208, 2
 elf, out = sys.argv[1:3]
-stock = sys.argv[3] if len(sys.argv) > 3 else None
-PACK_OFFSET = 0x2A0000
-# Notre programme du cœur 1 (firmware/core1), jusqu'au paquet d'images, hors de la section
+# Notre programme du cœur 1 (firmware/core1), jusqu'à 0x2A0000, hors de la section
 # firmware déclarée par l'en-tête (0x200 à 0x185BBC). Un secteur d'annuaire à la façon de
 # l'origine, qui y rangeait ses décodeurs (retirés depuis), un par numéro.
 CODEC_OFFSET = 0x190000
@@ -29,19 +26,12 @@ SECTOR = 512
 # Numéro du programme dans l'annuaire, dossier dans la variable MINIRUST_CORE1 (code.bin et
 # data.bin), produit par build.sh.
 CORE1_NUMBER = 11
-CODEC_AREA_BYTES = PACK_OFFSET - CODEC_OFFSET
-IMAGE_HEADER, IMAGE_ENTRY = 32, 16
+CODEC_AREA_BYTES = 0x2A0000 - CODEC_OFFSET
 FONT_OFFSET = 0x1880000
 SMALL_FONT_OFFSET = 0x1D00000
-REELS_OFFSET = 0x1F10000
 # An update image is exactly this long, then a CRC. Stock images verify with this polynomial.
 IMAGE_BYTES = 0x2000000
 CRC_POLYNOMIAL = 0x04C10DB7
-REELS_MAGIC = b'EREE'
-# Reel animation: first image of the default theme, and how the themes follow each other.
-REEL_FIRST, REEL_FRAMES, THEMES, IMAGES_PER_THEME, REFERENCE_THEME = 514, 12, 5, 313, 1
-# What opening a drawing zone on the panel costs, counted in pixels.
-ZONE_COST = 20
 def codec_area(core1):
     directory = bytearray(SECTOR)
     directory[:4] = CODEC_MAGIC
@@ -58,140 +48,6 @@ def codec_area(core1):
     print(f'programme du cœur 1 : {code_len // 1000} ko de code, {data_len // 1000} ko de données')
     assert SECTOR + len(blobs) <= CODEC_AREA_BYTES, 'programme du cœur 1 au-delà de sa zone'
     return bytes(directory + blobs)
-
-
-def read_png(path):
-    """Decodes an 8-bit RGB or RGBA PNG; returns width, height and RGB565 big-endian pixels."""
-    data = open(path, 'rb').read()
-    at, idat = 8, bytearray()
-    while at < len(data):
-        length, kind = struct.unpack_from('>I4s', data, at)
-        body = data[at + 8:at + 8 + length]
-        if kind == b'IHDR':
-            width, height, depth, color = struct.unpack_from('>IIBB', body)
-            if depth != 8 or color not in (2, 6):
-                sys.exit(f'{path}: seul le PNG RVB 8 bits est pris en charge')
-        elif kind == b'IDAT':
-            idat += body
-        at += 12 + length
-    channels = 3 if color == 2 else 4
-    stride = width * channels
-    raw = zlib.decompress(bytes(idat))
-    previous = bytes(stride)
-    out = bytearray(width * height * 2)
-    for y in range(height):
-        kind = raw[y * (stride + 1)]
-        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        if kind == 1:
-            for i in range(channels, stride):
-                line[i] = (line[i] + line[i - channels]) & 255
-        elif kind == 2:
-            line = bytearray((a + b) & 255 for a, b in zip(line, previous))
-        elif kind == 3:
-            for i in range(stride):
-                left = line[i - channels] if i >= channels else 0
-                line[i] = (line[i] + (left + previous[i]) // 2) & 255
-        elif kind == 4:
-            for i in range(stride):
-                a = line[i - channels] if i >= channels else 0
-                b, c = previous[i], previous[i - channels] if i >= channels else 0
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        previous = bytes(line)
-        for x in range(width):
-            r, g, b = line[x * channels:x * channels + 3]
-            v = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
-            out[(y * width + x) * 2] = v >> 8
-            out[(y * width + x) * 2 + 1] = v & 255
-    return width, height, bytes(out)
-
-
-def image_pack(stock):
-    """Rebuilds the image pack from the PNG files, and caches it until one of them changes."""
-    folder = f'{stock}/images'
-    cache = 'target/images.pack'
-    index = json.load(open(f'{folder}/index.json'))
-    newest = max(os.path.getmtime(f'{folder}/{e["file"]}') for e in index['images'])
-    if os.path.exists(cache) and os.path.getmtime(cache) >= newest:
-        return open(cache, 'rb').read()
-    print('images: reconstruction du pack...')
-    header = bytes.fromhex(index['header'])
-    table = bytearray(IMAGE_ENTRY * len(index['images']))
-    body = bytearray()
-    start = IMAGE_HEADER + len(table)
-    for n, entry in enumerate(index['images']):
-        width, height, pixels = read_png(f'{folder}/{entry["file"]}')
-        struct.pack_into('<HHHHII', table, n * IMAGE_ENTRY, width, height, entry['a'], entry['b'], len(pixels), start + len(body))
-        body += pixels
-    pack = header + table + body
-    open(cache, 'wb').write(pack)
-    return pack
-
-
-def changed_zones(a, b, width, height):
-    """Rectangles covering the pixels that differ, cut to send as little as possible."""
-    changed = [[a[(y * width + x) * 2:(y * width + x) * 2 + 2] != b[(y * width + x) * 2:(y * width + x) * 2 + 2]
-                for x in range(width)] for y in range(height)]
-    best, best_cost = [], None
-    for band in (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60):
-        columns = []
-        for top in range(0, height, band):
-            rows = changed[top:top + band]
-            columns.append((top, len(rows), [any(r[x] for r in rows) for x in range(width)]))
-        for gap in (2, 4, 8, 16, 32, 64):
-            zones = []
-            for top, rows, used in columns:
-                start = last = None
-                for x in range(width):
-                    if not used[x]:
-                        continue
-                    if start is not None and x - last > gap:
-                        zones.append((start, top, last - start + 1, rows))
-                        start = None
-                    if start is None:
-                        start = x
-                    last = x
-                if start is not None:
-                    zones.append((start, top, last - start + 1, rows))
-            cost = sum(w * h for _, _, w, h in zones) + ZONE_COST * len(zones)
-            if best_cost is None or cost < best_cost:
-                best, best_cost = zones, cost
-    return best
-
-
-def reel_patches(stock):
-    """For each theme, what changes from one reel image to the next: the panel only needs that.
-
-    A first sector gives where each step starts. A step is a zone count, then for each zone
-    its x, y, width and height, followed by its pixels.
-    """
-    folder = f'{stock}/images'
-    cache = 'target/reels.pack'
-    index = json.load(open(f'{folder}/index.json'))
-    if os.path.exists(cache) and os.path.getmtime(cache) >= max(os.path.getmtime(__file__), os.path.getmtime(f'{folder}/index.json')):
-        return open(cache, 'rb').read()
-    print('bobines: calcul des différences...')
-    head = bytearray(SECTOR)
-    head[:4] = REELS_MAGIC
-    body = bytearray()
-    for theme in range(THEMES):
-        first = REEL_FIRST + (theme - REFERENCE_THEME) * IMAGES_PER_THEME
-        frames = [read_png(f'{folder}/{index["images"][first + n]["file"]}') for n in range(REEL_FRAMES)]
-        for n in range(REEL_FRAMES):
-            width, height, a = frames[n]
-            b = frames[(n + 1) % REEL_FRAMES][2]
-            zones = changed_zones(a, b, width, height)
-            struct.pack_into('<I', head, 4 + 4 * (theme * REEL_FRAMES + n), SECTOR + len(body))
-            body += struct.pack('<H', len(zones))
-            for x, y, w, h in zones:
-                body += struct.pack('<4H', x, y, w, h)
-                for row in range(y, y + h):
-                    body += b[(row * width + x) * 2:(row * width + x + w) * 2]
-    pack = bytes(head + body)
-    open(cache, 'wb').write(pack)
-    print(f'bobines: {len(pack) // 1000} ko')
-    return pack
 
 
 def section(name):
@@ -236,22 +92,18 @@ struct.pack_into('<8I', img, TABLE + 32, filler_load, 0x0307A000, FILLER, filler
 img[first:first + len(code)] = code
 img[first + len(code):first + len(code) + len(data)] = data
 # Zones après le code, chacune à son adresse fixe, dans l'ordre : chacune doit finir avant la
-# suivante. Le firmware (MINIRUST_CORE1 donné) a notre programme du cœur 1 et nos polices ;
-# STOCK_DIR ajoute ce qui vient encore de l'origine : images et bobines. L'ancienne zone des
-# textes (0x1AA0000) reste vide.
+# suivante. Le firmware (MINIRUST_CORE1 donné) a notre programme du cœur 1 et nos polices.
+# Les zones des images (0x2A0000), des textes (0x1AA0000) et des bobines (0x1F10000) de
+# l'origine restent vides.
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'firmware', 'fonts')
 core1 = os.environ.get('MINIRUST_CORE1')
 zones = []
 if core1:
-    zones += [(CODEC_OFFSET, 'programme du cœur 1', codec_area(core1))]
-if stock:
-    zones += [(PACK_OFFSET, 'pack images', image_pack(stock))]
-if core1:
-    zones += [(FONT_OFFSET, 'police', gzip.open(os.path.join(FONTS, 'ui.bin.gz')).read())]
-if core1:
-    zones += [(SMALL_FONT_OFFSET, 'petite police', gzip.open(os.path.join(FONTS, 'small.bin.gz')).read())]
-if stock:
-    zones += [(REELS_OFFSET, 'bobines', reel_patches(stock))]
+    zones = [
+        (CODEC_OFFSET, 'programme du cœur 1', codec_area(core1)),
+        (FONT_OFFSET, 'police', gzip.open(os.path.join(FONTS, 'ui.bin.gz')).read()),
+        (SMALL_FONT_OFFSET, 'petite police', gzip.open(os.path.join(FONTS, 'small.bin.gz')).read()),
+    ]
 for (offset, name, blob), next_offset in zip(zones, [z[0] for z in zones[1:]] + [IMAGE_BYTES]):
     if len(img) > offset:
         sys.exit(f'{name} : la zone précédente déborde')
@@ -316,12 +168,9 @@ def finish(path):
     open(path, 'wb').write(final + struct.pack('<I', crc(final)))
 
 
-if stock:
-    assert len(img) <= IMAGE_BYTES, 'image trop grosse'
-    finish(out)
+assert len(img) <= IMAGE_BYTES, 'image trop grosse'
+finish(out)
+if core1:
     # The same image serves both models: this name makes the web page pick the 512 MB one.
     shutil.copyfile(out, os.path.join(os.path.dirname(out), 'MINIRUST.IMG'))
-else:
-    # Sans contenu de l'origine, par exemple le firmware de diagnostic : image complète quand même.
-    finish(out)
 print(f'{out}: code {len(code)} octets, data {len(data)}, bss {bss}, contenu {len(img) // 1000} ko')

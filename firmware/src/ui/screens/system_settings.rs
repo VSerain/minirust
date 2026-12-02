@@ -56,11 +56,6 @@ macro_rules! items {
     Item { label: Text(303), icon: Image::IconScreen, entry: Entry::Submenu(SCREEN) },
     Item { label: Text(318), icon: Image::IconPower, entry: Entry::Submenu(POWER) },
     Item { label: Text(331), icon: Image::IconClock, entry: Entry::Submenu(DATE_TIME) },
-    Item {
-        label: Text(343),
-        icon: Image::IconTheme,
-        entry: Entry::Choice(Choice::Theme, &[Text(344), Text(345), Text(346), Text(347), Text(348)]),
-    },
     Item { label: Text(349), icon: Image::IconLanguage, entry: Entry::Language },
     Item { label: Text(371), icon: Image::IconInfo, entry: Entry::Info },
     Item { label: Text(372), icon: Image::IconFormats, entry: Entry::Formats },

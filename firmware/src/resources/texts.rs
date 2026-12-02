@@ -237,8 +237,17 @@ fn strings(text: Text) -> (&'static str, &'static str) {
     }
 }
 
+/// Langue du dernier texte chargé : celle de l'interface, pour les dessins qui portent
+/// des mots.
+static LAST_LANGUAGE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(LANGUAGE_FRENCH);
+
+pub fn last_language() -> u8 {
+    LAST_LANGUAGE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Un texte dans une langue.
 pub fn load(text: Text, language: u8) -> Label {
+    LAST_LANGUAGE.store(language, core::sync::atomic::Ordering::Relaxed);
     let (french, english) = strings(text);
     Label::from_str(if language == LANGUAGE_ENGLISH { english } else { french })
 }

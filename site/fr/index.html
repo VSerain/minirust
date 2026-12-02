@@ -61,7 +61,7 @@
         {
           "@type": "Question",
           "name": "Peut-on télécharger une image du firmware toute prête ?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Non. Le firmware reprend encore les images de la mise à jour officielle : on le construit soi-même à partir de sa propre copie. Les images construites ne doivent pas être redistribuées." }
+          "acceptedAnswer": { "@type": "Answer", "text": "Pas encore : on le construit soi-même à partir de ce dépôt. Rien n'y vient du firmware officiel : les images construites peuvent être partagées." }
         },
         {
           "@type": "Question",
@@ -160,7 +160,7 @@
   <section id="fonctions">
     <div class="wrap">
       <h2>Ce que fait le firmware</h2>
-      <p class="intro">Il reprend le comportement du firmware officiel, et ajoute quelques idées à lui.</p>
+      <p class="intro">Il reprend les fonctions du firmware officiel, ajoute quelques idées à lui, et dessine sa propre interface, simple, en attendant la nouvelle.</p>
       <div class="features">
         <div class="feature"><h3>Médiathèque</h3><p>Artistes, albums, genres, toutes les pistes et listes <code>.m3u</code>, une seule médiathèque pour la mémoire interne et la carte SD.</p></div>
         <div class="feature"><h3>Vrai aléatoire</h3><p>« Aléatoire » en tête de chaque liste : chaque titre passe une fois avant toute répétition.</p></div>
@@ -182,7 +182,7 @@
   <section id="demarrer">
     <div class="wrap">
       <h2>Démarrer</h2>
-      <p class="intro">Il faut Rust, Python 3 et <strong>votre propre copie</strong> de la mise à jour officielle de l'Echo Mini, téléchargée chez Snowsky.</p>
+      <p class="intro">Il faut Rust et Python 3. Gardez la mise à jour officielle de l'Echo Mini, chez Snowsky, seulement pour remettre le firmware d'origine.</p>
       <div class="steps">
         <div class="step">
           <div>
@@ -195,10 +195,9 @@ cd minirust-emu &amp;&amp; ./serve.sh   # puis ouvrez http://127.0.0.1:8123</cod
         <div class="step">
           <div>
             <h3>Construire le firmware</h3>
-            <p>Ses images sont extraites de votre copie de la mise à jour officielle.</p>
+            <p>Tout ce qu'il faut est dans le dépôt.</p>
 <pre><code>git clone https://github.com/VSerain/minirust
 cd minirust
-cp CHEMIN/VERS/HIFIEC40.IMG .
 ./firmware/build.sh   # HIFIRUST.IMG (8 Go) et MINIRUST.IMG (512 Mo)</code></pre>
           </div>
         </div>
@@ -221,7 +220,7 @@ cp CHEMIN/VERS/HIFIEC40.IMG .
     <div class="wrap">
       <h2>Questions fréquentes</h2>
       <details><summary>minirust est-il un firmware officiel de Snowsky ou FiiO ?</summary><p>Non. C'est un projet indépendant et non officiel, ni affilié à FiiO ou Snowsky, ni approuvé par eux.</p></details>
-      <details><summary>Peut-on télécharger une image du firmware toute prête ?</summary><p>Non. Le firmware reprend encore les images de la mise à jour officielle : vous le construisez à partir de votre propre copie. Les images construites ne doivent pas être redistribuées.</p></details>
+      <details><summary>Peut-on télécharger une image du firmware toute prête ?</summary><p>Pas encore : vous le construisez à partir de ce dépôt. Rien n'y vient du firmware officiel : les images construites peuvent être partagées.</p></details>
       <details><summary>Peut-on revenir au firmware d'origine ?</summary><p>Oui : flashez l'image officielle de votre modèle avec le même script MaskRom.</p></details>
       <details><summary>Est-ce Rockbox ?</summary><p>Non. minirust est un nouveau firmware écrit en Rust pour la puce Rockchip RKnano de l'Echo Mini. Il n'est pas basé sur Rockbox.</p></details>
       <details><summary>Puis-je écrire mon propre firmware ?</summary><p>Oui, c'est le rôle du SDK et de <code>HARDWARE_API.md</code>, et l'émulateur permet de l'essayer sans risque d'abord.</p></details>
