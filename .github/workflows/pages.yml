@@ -1,10 +1,15 @@
-# Publie la page de présentation (site/) sur GitHub Pages à chaque changement sur main.
-name: Page de présentation
+# Publie le site sur GitHub Pages : la page de présentation (site/), et sous essayer/
+# l'émulateur (dépôt minirust-emu, compilé en WebAssembly) qui démarre sur la dernière version
+# publiée du firmware. Refait à chaque changement du site sur main, à chaque nouvelle release,
+# et à la demande (Actions, « Run workflow ») après un changement de l'émulateur.
+name: Site et émulateur
 
 on:
   push:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +29,41 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Émulateur
+        uses: actions/checkout@v4
+        with:
+          repository: VSerain/minirust-emu
+          path: emu
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Compiler l'émulateur
+        run: |
+          ./emu/build-web.sh
+          mkdir -p site/essayer
+          cp -r emu/web/. site/essayer/
+
+      # La dernière release, préversions comprises : son MINIRUST.IMG, compressé, devient le
+      # firmware par défaut de l'émulateur. Sans release, la page attend qu'on en dépose un.
+      - name: Firmware par défaut
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          if [ -z "$TAG" ]; then
+            echo "Pas encore de release : l'émulateur n'aura pas de firmware par défaut."
+            exit 0
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'minirust-*.zip' --dir release
+          unzip -q release/*.zip -d release
+          mkdir -p site/essayer/firmware
+          gzip -9 -n -c release/minirust-*/MINIRUST.IMG > site/essayer/firmware/MINIRUST.IMG.gz
+          printf '{"name":"MINIRUST.IMG","url":"firmware/MINIRUST.IMG.gz","version":"%s"}\n' "${TAG#v}" > site/essayer/default-firmware.json
+          echo "Firmware par défaut : $TAG"
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

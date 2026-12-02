@@ -52,6 +52,11 @@
       "mainEntity": [
         {
           "@type": "Question",
+          "name": "Can I try minirust without an Echo Mini?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes: the emulator runs in your browser and starts on the latest minirust release. Choose your music folder to listen to it; your files stay on your computer." }
+        },
+        {
+          "@type": "Question",
           "name": "Is minirust an official Snowsky or FiiO firmware?",
           "acceptedAnswer": { "@type": "Answer", "text": "No. minirust is an independent, unofficial project. It is neither affiliated with nor endorsed by FiiO or Snowsky." }
         },
@@ -85,6 +90,7 @@
       <a href="#projects">Projects</a>
       <a href="#features">Features</a>
       <a href="#start">Get started</a>
+      <a href="essayer/">Try it</a>
       <a href="#faq">FAQ</a>
       <a class="lang" href="fr/" hreflang="fr" lang="fr">Français</a>
     </nav>
@@ -104,7 +110,10 @@
           the stock firmware or your own without touching the device.
         </p>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/VSerain/minirust">
+          <a class="btn primary" href="essayer/"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+            Try it in your browser
+          </a>
+          <a class="btn" href="https://github.com/VSerain/minirust">
             <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
             minirust firmware
           </a>
@@ -184,7 +193,7 @@
         <div class="step">
           <div>
             <h3>Try the emulator</h3>
-            <p>Build it, open the page, and drop a firmware image into it.</p>
+            <p><a href="essayer/"><strong>Open it in your browser</strong></a>: it starts on the latest minirust release, nothing to install. Choose your music folder to listen to it; your files stay in your browser, nothing is uploaded. Or run it locally:</p>
 <pre><code>git clone https://github.com/VSerain/minirust-emu
 cd minirust-emu &amp;&amp; ./serve.sh   # then open http://127.0.0.1:8123</code></pre>
           </div>
@@ -216,6 +225,7 @@ cd minirust
   <section id="faq">
     <div class="wrap">
       <h2>FAQ</h2>
+      <details><summary>Can I try minirust without an Echo Mini?</summary><p>Yes: <a href="essayer/">the emulator</a> runs in your browser and starts on the latest minirust release. Choose your music folder to listen to it; your files stay on your computer.</p></details>
       <details><summary>Is minirust an official Snowsky or FiiO firmware?</summary><p>No. It is an independent, unofficial project, neither affiliated with nor endorsed by FiiO or Snowsky.</p></details>
       <details><summary>Can I download a ready-made firmware image?</summary><p>Yes, in the GitHub Releases of the minirust repository. They are experimental: tried only on the 512 MB model, flash them only through MaskRom mode. You can also build them yourself; nothing in them comes from the official firmware.</p></details>
       <details><summary>Can I go back to the stock firmware?</summary><p>Yes: flash the official image for your model with the same MaskRom script.</p></details>
