@@ -760,7 +760,7 @@ Le SDK installe un gestionnaire de faute (exception 3) : une faute née d'une so
 2. Pas de ROM à appeler, tout se pilote par registres.
 3. Pour garder l'appareil allumé, ne pas dépasser le test du bouton Power sans le gérer.
 4. Écran : init ST7789 ci-dessus, puis écriture directe, sans framebuffer SoC obligatoire.
-5. Tester dans l'émulateur : `echo-cli MONIMAGE.IMG 1000000000 --shot out.ppm`.
+5. Tester dans l'émulateur : `minirust-emu MONIMAGE.IMG 1000000000 --shot out.ppm`.
 
 ## Saut dans un morceau (décodeurs d'origine)
 

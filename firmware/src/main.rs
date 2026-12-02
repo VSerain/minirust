@@ -1,6 +1,6 @@
 //! Firmware libre de l'Echo Mini.
 //!
-//! Il ne touche jamais aux registres : tout passe par le SDK (`echo_sdk`).
+//! Il ne touche jamais aux registres : tout passe par le SDK (`minirust_sdk`).
 //!
 //! Organisation :
 //! - `resources` : d'où viennent images, police et textes ;
@@ -16,7 +16,7 @@ mod engine;
 mod resources;
 mod ui;
 
-use echo_sdk::{backlight, board, clock, display, interrupts, power, startup, uart};
+use minirust_sdk::{backlight, board, clock, display, interrupts, power, startup, uart};
 use engine::storage::drives::Drives;
 use ui::context::Context;
 use ui::screens::boot::BootLog;
@@ -68,7 +68,7 @@ fn run() -> ! {
     backlight::on(DIAGNOSTIC_LEVEL);
     display::init();
     // Dès que l'écran marche, une faute s'y affiche au lieu de figer le lecteur.
-    echo_sdk::probe::on_crash(ui::screens::crash::fault);
+    minirust_sdk::probe::on_crash(ui::screens::crash::fault);
     // Version de diagnostic : chaque étape du lancement d'un morceau s'écrit en bas.
     #[cfg(feature = "etapes")]
     engine::trace::show_with(ui::components::step_line::draw, ui::components::step_line::draw_values, ui::components::step_line::draw_status);
@@ -78,7 +78,7 @@ fn run() -> ! {
     clock::watch_ticks(ui::console::watch_stuck_loop);
     #[cfg(feature = "etapes")]
     engine::trace::show_bytes_with(ui::components::step_line::draw_bytes);
-    uart::write_str("echo-firmware: demarrage\n");
+    uart::write_str("minirust-firmware: demarrage\n");
 
     let ctx = boot();
     let mut tab = Tab::Music;
@@ -125,6 +125,6 @@ unsafe extern "C" fn start() -> ! {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    uart::write_str("echo-firmware: panic\n");
+    uart::write_str("minirust-firmware: panic\n");
     ui::screens::crash::panic(info)
 }

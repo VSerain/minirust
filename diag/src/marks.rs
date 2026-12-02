@@ -8,7 +8,7 @@
 //! dit jusqu'où la mise en route est allée. Aucune dépendance au temps du SDK (SysTick peut
 //! ne pas tourner) : les attentes sont des boucles, calibrées sur la fréquence supposée.
 use core::arch::asm;
-use echo_sdk::reg;
+use minirust_sdk::reg;
 
 const GPIO2_DATA: u32 = 0x5003_0000;
 const GPIO2_DIRECTION: u32 = 0x5003_0004;

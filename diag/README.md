@@ -35,7 +35,7 @@ la mise en route de la carte et l'écran marchent.
 diag/build.sh
 ```
 
-Produit `DIAGECHO.IMG` (8 Go) et `MINIDIAG.IMG` (512 Mo), identiques. Dans l'émulateur, la
+Produit `HIFIDIAG.IMG` (8 Go) et `MINIDIAG.IMG` (512 Mo), identiques. Dans l'émulateur, la
 fréquence n'est pas mesurable et la RAM vaut ce qu'il simule (`SYSTEME 1024 KO VIDE`,
 `COEUR 1 384 KO LIMITE`) : seuls les chiffres du vrai lecteur comptent.
 

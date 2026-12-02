@@ -36,14 +36,14 @@ impl QualityBadge {
 }
 
 impl crate::ui::render::Component for QualityBadge {
-    fn area(&self) -> echo_sdk::display::Rect {
+    fn area(&self) -> minirust_sdk::display::Rect {
         let (x, y) = match (self.badge, self.cover) {
             (Some(_), true) => (COVER_X, COVER_Y),
             (Some(_), false) => (X, Y),
             (None, true) => (COVER_BLANK_X, COVER_BLANK_Y),
-            (None, false) => return echo_sdk::display::Rect::default(),
+            (None, false) => return minirust_sdk::display::Rect::default(),
         };
-        echo_sdk::display::Rect::new(x, y, self.size.0, self.size.1)
+        minirust_sdk::display::Rect::new(x, y, self.size.0, self.size.1)
     }
 
     fn draw(&self, pack: &mut Pack) {

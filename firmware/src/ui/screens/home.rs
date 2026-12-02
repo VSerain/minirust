@@ -7,8 +7,8 @@ use crate::ui::components::status_bar::StatusBar;
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{Component, Dirty, Layers};
-use echo_sdk::display::Rect;
-use echo_sdk::keys::Key;
+use minirust_sdk::display::Rect;
+use minirust_sdk::keys::Key;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {

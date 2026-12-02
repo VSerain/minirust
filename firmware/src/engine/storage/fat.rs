@@ -13,7 +13,7 @@
 //! fichier spécial qui contient des entrées de 32 octets.
 //! La table de partitions (MBR) se trouve au secteur 0 d'une carte SD, et à un
 //! endroit fixe sur la mémoire interne, après les firmwares.
-use echo_sdk::mmc::{Host, SECTOR};
+use minirust_sdk::mmc::{Host, SECTOR};
 
 /// Emplacement du MBR sur une carte SD.
 pub const CARD_MBR: u32 = 0;

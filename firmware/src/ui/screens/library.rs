@@ -25,9 +25,9 @@ use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme::{self, VISIBLE_ROWS};
-use echo_sdk::display::{self, Rect};
-use echo_sdk::clock;
-use echo_sdk::keys::Key;
+use minirust_sdk::display::{self, Rect};
+use minirust_sdk::clock;
+use minirust_sdk::keys::Key;
 
 const ICON_LEFT: u16 = 0;
 const LABEL_LEFT: u16 = 15;

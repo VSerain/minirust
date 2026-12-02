@@ -5,9 +5,9 @@ use crate::engine::storage::drives::{Drive, Drives};
 use crate::engine::storage::layout;
 use crate::ui::components::console::{Console, Line};
 use crate::ui::context::Context;
-use echo_sdk::display::rgb;
-use echo_sdk::mmc::{self, Host, EMMC, SECTOR};
-use echo_sdk::{clock, cpu, interrupts, keys};
+use minirust_sdk::display::rgb;
+use minirust_sdk::mmc::{self, Host, EMMC, SECTOR};
+use minirust_sdk::{clock, cpu, interrupts, keys};
 
 const STAMP: u16 = rgb(110, 200, 110);
 const TEXT: u16 = rgb(220, 220, 220);
@@ -59,7 +59,7 @@ impl BootLog {
     /// Efface l'écran et écrit ce qui est déjà en route : processeur et écran.
     pub fn start() -> BootLog {
         let mut log = BootLog { console: Console::new(), trouble: false };
-        log.print(Line::new().text("ECHO-FIRMWARE 0.1 (RUST) - SNOWSKY ECHO MINI", TEXT));
+        log.print(Line::new().text("MINIRUST 0.1 (RUST) - SNOWSKY ECHO MINI", TEXT));
         let id = cpu::id();
         let core = if id >> 4 & 0xFFF == CORTEX_M3 { "CORTEX-M3 R" } else { "CPU INCONNU R" };
         log.print(

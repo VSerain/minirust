@@ -1,6 +1,6 @@
 //! Une ligne de texte à composer, sans allocation : texte, nombres décimaux et hexadécimaux.
 use super::font;
-use echo_sdk::display::WIDTH;
+use minirust_sdk::display::WIDTH;
 
 /// Caractères qui tiennent sur la largeur de l'écran.
 pub const MAX_CHARS: usize = (WIDTH / font::ADVANCE) as usize;

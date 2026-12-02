@@ -15,7 +15,7 @@ use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
 use crate::ui::navigator::{self, Event, Nav, Screen};
 use crate::ui::render::{Component, Dirty, Layers};
-use echo_sdk::keys::Key;
+use minirust_sdk::keys::Key;
 
 /// Titre de l'écran : « Personnalisé ».
 const TITLE: Text = Text(254);

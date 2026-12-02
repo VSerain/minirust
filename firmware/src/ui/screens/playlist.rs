@@ -19,9 +19,9 @@ use crate::ui::components::list::{self, ListLayer, ListView, PageLabels, Panel, 
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
-use echo_sdk::display::Rect;
+use minirust_sdk::display::Rect;
 use crate::ui::theme;
-use echo_sdk::keys::Key;
+use minirust_sdk::keys::Key;
 
 /// Morceaux gardés d'une liste : au-delà, ils sont ignorés.
 const MAX_TRACKS: usize = 4096;

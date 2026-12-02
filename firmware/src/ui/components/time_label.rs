@@ -28,8 +28,8 @@ pub struct TimeLabel {
 }
 
 impl crate::ui::render::Component for TimeLabel {
-    fn area(&self) -> echo_sdk::display::Rect {
-        echo_sdk::display::Rect::new(self.x, self.y, 3 * (2 * DIGIT_WIDTH + COLON_WIDTH), self.height)
+    fn area(&self) -> minirust_sdk::display::Rect {
+        minirust_sdk::display::Rect::new(self.x, self.y, 3 * (2 * DIGIT_WIDTH + COLON_WIDTH), self.height)
     }
 
     fn draw(&self, pack: &mut Pack) {

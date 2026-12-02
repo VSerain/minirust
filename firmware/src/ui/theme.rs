@@ -1,6 +1,6 @@
 //! Couleurs et dimensions de l'interface. Pour changer l'apparence, c'est ici.
 use core::sync::atomic::{AtomicUsize, Ordering};
-use echo_sdk::display::rgb;
+use minirust_sdk::display::rgb;
 
 /// Couleurs d'un thème, relevées sur le firmware d'origine. Le reste vient de ses images.
 pub struct Palette {

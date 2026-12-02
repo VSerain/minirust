@@ -4,7 +4,7 @@
 //! n'envoie plus que ces différences. C'est l'animation la plus coûteuse du lecteur.
 use crate::resources::ids::REEL_FRAMES;
 use crate::resources::{Image, Pack};
-use echo_sdk::clock;
+use minirust_sdk::clock;
 
 const Y: u16 = 55;
 /// Temps entre deux images, relevé sur le firmware d'origine.
@@ -48,8 +48,8 @@ pub struct ReelsView {
 }
 
 impl crate::ui::render::Component for ReelsView {
-    fn area(&self) -> echo_sdk::display::Rect {
-        echo_sdk::display::Rect::new(0, Y, self.size.0, self.size.1)
+    fn area(&self) -> minirust_sdk::display::Rect {
+        minirust_sdk::display::Rect::new(0, Y, self.size.0, self.size.1)
     }
 
     fn draw(&self, pack: &mut Pack) {

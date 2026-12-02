@@ -13,9 +13,9 @@ use crate::ui::gestures::Gesture;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{Component, Dirty, Layers};
 use crate::ui::theme;
-use echo_sdk::clock;
-use echo_sdk::display::Rect;
-use echo_sdk::keys::Key;
+use minirust_sdk::clock;
+use minirust_sdk::display::Rect;
+use minirust_sdk::keys::Key;
 
 const PLAYER_VOLUME: Text = Text(230);
 /// Sans touche pendant ce temps, l'écran se referme.

@@ -9,8 +9,8 @@ use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
 use crate::ui::navigator::{self, Event, Nav, Screen};
 use crate::ui::render::{Component, Dirty, Layers};
-use echo_sdk::display::{self, rgb, Rect};
-use echo_sdk::keys::Key;
+use minirust_sdk::display::{self, rgb, Rect};
+use minirust_sdk::keys::Key;
 
 const FIELDS: usize = 6;
 const BOX_X: [u16; 3] = [83, 141, 199];

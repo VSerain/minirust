@@ -3,7 +3,7 @@ use super::font::LINE_HEIGHT;
 use super::line::Line;
 use crate::probes::cpu::Cpu;
 use crate::probes::ram::{End, Zone};
-use echo_sdk::display::{self, rgb};
+use minirust_sdk::display::{self, rgb};
 
 const PAPER: u16 = rgb(0, 0, 0);
 const INK: u16 = rgb(255, 255, 255);

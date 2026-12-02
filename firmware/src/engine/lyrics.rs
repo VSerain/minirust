@@ -6,7 +6,7 @@
 use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::storage::file::File;
 use crate::resources::texts::Label;
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 
 const MAX_LINES: usize = 512;
 const MAX_LINE_BYTES: usize = 256;

@@ -1,5 +1,5 @@
 //! Câble USB branché : choix du mode, puis le lecteur se présente au PC comme un disque
-//! (stockage de masse, `echo_sdk::usb::storage`), jusqu'au débranchement ou à l'éjection.
+//! (stockage de masse, `minirust_sdk::usb::storage`), jusqu'au débranchement ou à l'éjection.
 //!
 //! Pendant ce temps, seul le PC touche aux supports : la musique est arrêtée, et rien d'autre
 //! ne lit ni n'écrit les volumes. Ensuite, ils sont relus (le PC a pu tout changer).
@@ -7,9 +7,9 @@ use crate::resources::{Image, Text};
 use crate::ui::components::{background, dialog, text};
 use crate::ui::context::Context;
 use crate::ui::theme;
-use echo_sdk::display::WIDTH;
-use echo_sdk::keys::Key;
-use echo_sdk::{clock, usb};
+use minirust_sdk::display::WIDTH;
+use minirust_sdk::keys::Key;
+use minirust_sdk::{clock, usb};
 
 const CONNECTED: Text = Text(219);
 const EJECT_FIRST: Text = Text(220);
@@ -77,9 +77,9 @@ fn serve_files(ctx: &mut Context) {
     usb::storage::attach(luns, buffer);
     // Musique arrêtée, le cœur est redescendu à 96 MHz : la FIFO USB s'y remplissait à
     // 3,5 Mo/s, et c'était le frein (vrai lecteur). Pleine vitesse le temps de la session.
-    let fast = echo_sdk::mmc::internal_is_sd_nand();
+    let fast = minirust_sdk::mmc::internal_is_sd_nand();
     if fast {
-        clock::set_core_clock(&echo_sdk::board::CLOCK_232_MHZ);
+        clock::set_core_clock(&minirust_sdk::board::CLOCK_232_MHZ);
     }
     ctx.stay_awake(true);
     let mut counter = Counter::new();
@@ -96,7 +96,7 @@ fn serve_files(ctx: &mut Context) {
     }
     usb::storage::detach();
     if fast {
-        clock::set_core_clock(&echo_sdk::board::CLOCK_96_MHZ);
+        clock::set_core_clock(&minirust_sdk::board::CLOCK_96_MHZ);
     }
     // Câble retiré, le pilote s'est arrêté : la console repartira au prochain branchement.
     if cfg!(feature = "etapes") && usb::cable() {
@@ -149,7 +149,7 @@ impl Counter {
         }
         let palette = theme::palette();
         let x = (WIDTH - COUNTER_WIDTH) / 2;
-        echo_sdk::display::fill(x, COUNTER_Y, COUNTER_WIDTH, COUNTER_HEIGHT, palette.panel);
+        minirust_sdk::display::fill(x, COUNTER_Y, COUNTER_WIDTH, COUNTER_HEIGHT, palette.panel);
         text::draw_centered(x, COUNTER_WIDTH, COUNTER_Y + 2, &line[..at], palette.text);
     }
 }

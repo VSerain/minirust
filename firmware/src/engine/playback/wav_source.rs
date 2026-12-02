@@ -3,7 +3,7 @@ use super::sink::Sink;
 use super::wav;
 use crate::engine::storage::fat::Volume;
 use crate::engine::storage::file::File;
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 
 const CURSOR: usize = 0;
 const BYTES_PER_SAMPLE: usize = 2;

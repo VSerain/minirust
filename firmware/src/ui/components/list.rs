@@ -5,7 +5,7 @@ use crate::resources::glyphs::Font;
 use crate::resources::{Image, Pack};
 use crate::ui::render::Dirty;
 use crate::ui::theme::*;
-use echo_sdk::display::{self, Rect};
+use minirust_sdk::display::{self, Rect};
 
 /// Haut d'une ligne dans le fond : la barre de sélection y commence.
 const FIRST_BAR: u16 = 23;

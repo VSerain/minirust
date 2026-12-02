@@ -10,8 +10,8 @@
 //! intermédiaires (8, 12, 20 bits) sont ramenées à 16 ou 24 bits, le mono recopié des deux
 //! côtés.
 use crate::{alloc, file, Result};
-use echo_decoders::flac::{Decoder, StreamInfo, SUBSET_MAX_BLOCK};
-use echo_decoders::ByteSource;
+use minirust_decoders::flac::{Decoder, StreamInfo, SUBSET_MAX_BLOCK};
+use minirust_decoders::ByteSource;
 
 type Block = [[i32; SUBSET_MAX_BLOCK]; 2];
 

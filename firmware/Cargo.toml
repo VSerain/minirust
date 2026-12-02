@@ -1,12 +1,12 @@
 [package]
-name = "echo-firmware"
+name = "minirust-firmware"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Firmware libre du Snowsky Echo Mini"
 
 [[bin]]
-name = "echo-firmware"
+name = "minirust-firmware"
 path = "src/main.rs"
 test = false
 bench = false
@@ -19,7 +19,7 @@ etapes = []
 coeur1_wav = []
 
 [dependencies]
-echo-sdk = { path = "../sdk" }
+minirust-sdk = { path = "../sdk" }
 
 [profile.release]
 opt-level = "s"

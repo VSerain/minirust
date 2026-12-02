@@ -1,5 +1,7 @@
 # minirust
 
+*Français · [English](README.en.md)*
+
 Firmware libre et **non officiel** pour le baladeur **Snowsky Echo Mini**, écrit en Rust,
 avec le SDK matériel sur lequel il est construit.
 
@@ -46,7 +48,7 @@ cp CHEMIN/VERS/HIFIEC40.IMG .   # une fois : ses images, police, textes et déco
 ./firmware/build.sh
 ```
 
-Produit `firmware/ECHORUST.IMG` (8 Go) et `firmware/MINIRUST.IMG` (512 Mo), ainsi qu'une
+Produit `firmware/HIFIRUST.IMG` (8 Go) et `firmware/MINIRUST.IMG` (512 Mo), ainsi qu'une
 version de diagnostic dans `firmware/etapes/` (console série par USB, mode debug).
 
 Le firmware refait l'interface et le comportement de l'origine : explorateur, médiathèque

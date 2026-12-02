@@ -7,8 +7,8 @@
 use super::ids::{FIRST_THEMED, IMAGES_PER_THEME, REFERENCE_THEME};
 use super::Image;
 use core::sync::atomic::{AtomicU32, Ordering};
-use echo_sdk::display;
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use minirust_sdk::display;
+use minirust_sdk::mmc::{Host, EMMC, SECTOR};
 
 const FIRMWARE_LBA: u32 = 0x2000;
 const PACK_OFFSET: u32 = 0x2A_0000;

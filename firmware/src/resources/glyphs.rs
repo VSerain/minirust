@@ -5,7 +5,7 @@
 //! lues sur la mémoire interne, avec un petit cache car un écran réutilise sans cesse
 //! les mêmes caractères.
 use super::console_font;
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use minirust_sdk::mmc::{Host, EMMC, SECTOR};
 
 const FIRMWARE_LBA: u32 = 0x2000;
 const UI_LBA: u32 = FIRMWARE_LBA + 0x188_0000 / SECTOR as u32;

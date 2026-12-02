@@ -18,8 +18,8 @@ use crate::resources::texts::{self, Label};
 use crate::resources::{Image, Pack, Text};
 use crate::ui::components::{background, dialog, status_bar};
 use crate::ui::theme;
-use echo_sdk::keys::Key;
-use echo_sdk::{backlight, clock, display, power, usb};
+use minirust_sdk::keys::Key;
+use minirust_sdk::{backlight, clock, display, power, usb};
 
 /// Temps d'affichage de l'écran d'extinction.
 const GOODBYE_MS: u32 = 1500;

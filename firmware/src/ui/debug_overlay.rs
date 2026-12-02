@@ -11,7 +11,7 @@ use crate::engine::codecs::core1_api as api;
 use crate::resources::texts::Label;
 use crate::ui::components::text;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use echo_sdk::display::{self, rgb};
+use minirust_sdk::display::{self, rgb};
 
 /// Entre le volume et les icônes de droite de la barre d'état.
 const X: u16 = 58;

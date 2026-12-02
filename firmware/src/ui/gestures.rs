@@ -2,8 +2,8 @@
 //!
 //! Durées relevées sur le firmware d'origine. Plus et moins attendent un éventuel second
 //! appui avant de valoir un clic ; les autres touches répondent au relâchement.
-use echo_sdk::clock;
-use echo_sdk::keys::{self, Key};
+use minirust_sdk::clock;
+use minirust_sdk::keys::{self, Key};
 
 /// À partir de cette durée, un appui est long.
 const LONG_MS: u32 = 500;

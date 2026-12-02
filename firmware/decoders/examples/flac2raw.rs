@@ -1,7 +1,7 @@
 //! Décode un FLAC en PCM brut 32 bits, sur PC, pour comparer à une référence.
 //! usage : cargo run --target x86_64-unknown-linux-gnu --features std --example flac2raw IN OUT
-use echo_decoders::flac::{Block, Decoder, MAX_BLOCK};
-use echo_decoders::{ByteSource, Error};
+use minirust_decoders::flac::{Block, Decoder, MAX_BLOCK};
+use minirust_decoders::{ByteSource, Error};
 use std::io::Write;
 
 struct Bytes(std::vec::IntoIter<u8>);

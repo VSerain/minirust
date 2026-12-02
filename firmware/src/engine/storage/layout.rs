@@ -12,7 +12,7 @@
 //! vrai 512 Mo a une zone système de 68 Mo, presque remplie par les deux emplacements du
 //! firmware. Sans IDB lisible, on ne lit ni n'écrit nos données, plutôt que d'écraser quoi que
 //! ce soit au hasard. En revenant au firmware d'origine, son index peut être à refaire.
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use minirust_sdk::mmc::{Host, EMMC, SECTOR};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const IDB_LBA: u32 = 0x40;

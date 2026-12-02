@@ -2,9 +2,9 @@
 use super::text;
 use crate::resources::{Image, Pack};
 use crate::engine::{battery, bluetooth};
-use echo_sdk::{mmc, usb};
+use minirust_sdk::{mmc, usb};
 use crate::ui::theme;
-use echo_sdk::display::{self, Rect, WIDTH};
+use minirust_sdk::display::{self, Rect, WIDTH};
 
 const VOLUME_X: u16 = 23;
 const DIGIT_WIDTH: u16 = 8;

@@ -30,11 +30,11 @@ impl Band {
 
 impl crate::ui::render::Component for Band {
     /// La colonne, et toute la course du curseur.
-    fn area(&self) -> echo_sdk::display::Rect {
+    fn area(&self) -> minirust_sdk::display::Rect {
         let x = FIRST_X + self.index as u16 * STEP_X;
         let top = COLUMN_Y.min(Self::knob_y(crate::engine::effects::custom_eq_tables::MAX_DB));
         let bottom = (COLUMN_Y + self.column.1).max(Self::knob_y(-crate::engine::effects::custom_eq_tables::MAX_DB) + self.knob.1);
-        echo_sdk::display::Rect::new(x, top, self.column.0.max(self.knob.0), bottom - top)
+        minirust_sdk::display::Rect::new(x, top, self.column.0.max(self.knob.0), bottom - top)
     }
 
     fn draw(&self, pack: &mut Pack) {

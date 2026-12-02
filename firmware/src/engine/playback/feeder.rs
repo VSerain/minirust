@@ -4,7 +4,7 @@
 //! ne dépend donc pas de ce que font les écrans : tant que l'anneau n'est pas vide, un
 //! dessin un peu long ne s'entend pas.
 use super::ring::Ring;
-use echo_sdk::{audio, dma, interrupts};
+use minirust_sdk::{audio, dma, interrupts};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// Tours d'attente de la fin du bloc en cours (un bloc dure au plus quelques dizaines de ms).

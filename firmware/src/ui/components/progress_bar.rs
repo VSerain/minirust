@@ -1,7 +1,7 @@
 //! Barre d'avancement de la lecture : partie jouée, curseur, reste.
 use crate::resources::{Image, Pack};
 use crate::ui::theme;
-use echo_sdk::display;
+use minirust_sdk::display;
 
 pub const WIDTH: u16 = 290;
 const X: u16 = 20;

@@ -9,7 +9,7 @@
 use crate::engine::storage::drives::{Drive, Drives};
 use crate::engine::storage::layout;
 use crate::resources::texts::Label;
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 
 pub const MAX_TRACKS: usize = 4096;
 pub const MAX_GROUPS: usize = 1024;
@@ -120,7 +120,7 @@ impl Track {
         store(&mut s, GENRE_AT, GENRE_CHARS, &self.genre);
         if layout::write_private(TRACKS_LBA + id as u32, &s).is_err() {
             // Commande en échec (152 : données d'une écriture), puis 0 sans réponse, 1 délai.
-            let (command, kind) = echo_sdk::mmc::last_failure().map_or((0, 9), |(c, e)| (c, (e != echo_sdk::mmc::Error::NoResponse) as u32));
+            let (command, kind) = minirust_sdk::mmc::last_failure().map_or((0, 9), |(c, e)| (c, (e != minirust_sdk::mmc::Error::NoResponse) as u32));
             crate::engine::trace::status("ECRITURE EN ECHEC, PISTE CMD ERR", &[id as u32, command, kind]);
         }
     }

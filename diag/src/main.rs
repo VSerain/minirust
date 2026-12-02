@@ -8,7 +8,7 @@
 //! Organisation, comme le firmware principal :
 //! - `probes` : les mesures, sans dessin ;
 //! - `screen` : l'affichage, sans mesure.
-//! Tout accès matériel passe par le SDK (`echo_sdk`).
+//! Tout accès matériel passe par le SDK (`minirust_sdk`).
 #![no_std]
 #![no_main]
 
@@ -17,8 +17,8 @@ mod marks;
 mod probes;
 mod screen;
 
-use echo_sdk::keys::{self, Key};
-use echo_sdk::{backlight, board, clock, display, interrupts, power, startup, uart};
+use minirust_sdk::keys::{self, Key};
+use minirust_sdk::{backlight, board, clock, display, interrupts, power, startup, uart};
 use screen::report;
 
 const STACK_TOP: u32 = 0x0307_A000;
@@ -66,7 +66,7 @@ fn run() -> ! {
     // Allumé avant l'écran : une lueur sans image montrerait que seul l'écran pose problème.
     backlight::on(BACKLIGHT_LEVEL);
     display::init();
-    uart::write_str("echo-diag: demarrage\n");
+    uart::write_str("minirust-diag: demarrage\n");
     report::draw_title();
 
     let cpu = probes::cpu::measure();
@@ -75,7 +75,7 @@ fn run() -> ! {
     let zones = probes::ram::measure();
     report::draw_ram(&zones);
     report::draw_help();
-    uart::write_str("echo-diag: fini\n");
+    uart::write_str("minirust-diag: fini\n");
     wait_power_off()
 }
 
@@ -100,6 +100,6 @@ unsafe extern "C" fn start() -> ! {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    uart::write_str("echo-diag: panic\n");
+    uart::write_str("minirust-diag: panic\n");
     loop {}
 }

@@ -9,7 +9,7 @@ use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
 use crate::ui::navigator::{self, Event, Nav, Screen};
 use crate::ui::render::{Component, Dirty, Layers};
-use echo_sdk::display::{Rect, WIDTH};
+use minirust_sdk::display::{Rect, WIDTH};
 
 const DATE_Y: u16 = 15;
 const DIGITS_Y: u16 = 72;

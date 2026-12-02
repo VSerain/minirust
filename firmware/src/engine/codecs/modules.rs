@@ -4,8 +4,8 @@
 //! image : un secteur d'annuaire, puis le code et les données de chaque décodeur.
 use super::format::Format;
 use crate::engine::trace;
-use echo_sdk::core1;
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use minirust_sdk::core1;
+use minirust_sdk::mmc::{Host, EMMC, SECTOR};
 
 const FIRMWARE_LBA: u32 = 0x2000;
 const DIRECTORY_OFFSET: u32 = 0x19_0000;

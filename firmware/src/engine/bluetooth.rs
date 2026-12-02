@@ -5,7 +5,7 @@
 use crate::engine::trace;
 use crate::resources::texts::Label;
 use core::sync::atomic::{AtomicBool, Ordering};
-use echo_sdk::{bluetooth, clock};
+use minirust_sdk::{bluetooth, clock};
 
 pub const MAX_DEVICES: usize = 8;
 const ADDRESS_BYTES: usize = 6;

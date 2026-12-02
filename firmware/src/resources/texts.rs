@@ -3,7 +3,7 @@
 //! Le fichier commence par le nombre de langues, puis l'emplacement de chacune. Une
 //! langue est une suite d'enregistrements de taille fixe, en UTF-16. L'ordre est celui
 //! de `stock/text/menus.txt`.
-use echo_sdk::mmc::{Host, EMMC, SECTOR};
+use minirust_sdk::mmc::{Host, EMMC, SECTOR};
 
 const FIRMWARE_LBA: u32 = 0x2000;
 const TEXT_OFFSET: u32 = 0x1AA_0000;

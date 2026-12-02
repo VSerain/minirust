@@ -34,7 +34,7 @@ pub struct TrackCounter {
 }
 
 impl crate::ui::render::Component for TrackCounter {
-    fn area(&self) -> echo_sdk::display::Rect {
+    fn area(&self) -> minirust_sdk::display::Rect {
         let digits = |mut value: u32| {
             let mut count = 1;
             while value >= 10 {
@@ -44,7 +44,7 @@ impl crate::ui::render::Component for TrackCounter {
             count
         };
         let width = (digits(self.current) + 1 + digits(self.total) + 1) * DIGIT_WIDTH;
-        echo_sdk::display::Rect::new(X, Y, width, self.height)
+        minirust_sdk::display::Rect::new(X, Y, width, self.height)
     }
 
     fn draw(&self, pack: &mut Pack) {

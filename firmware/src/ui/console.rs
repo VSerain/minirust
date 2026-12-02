@@ -17,8 +17,8 @@
 //!
 //! Une adresse qui n'existe pas fait une faute, comme sur le lecteur lui-même.
 use crate::ui::context::Context;
-use echo_sdk::keys::{self, Key};
-use echo_sdk::{clock, core1, reg, reload, usb};
+use minirust_sdk::keys::{self, Key};
+use minirust_sdk::{clock, core1, reg, reload, usb};
 
 const LINE_BYTES: usize = 96;
 const CLICK_MS: u32 = 120;
@@ -331,7 +331,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
         // disque. Rend pour chaque taille : erreurs d'écriture, secteurs faux, durée (µs).
         b"ecritest" => {
             use crate::engine::storage::layout;
-            use echo_sdk::mmc::{self, Host, EMMC, SECTOR};
+            use minirust_sdk::mmc::{self, Host, EMMC, SECTOR};
             if !layout::private_ok() {
                 reply.push(b"ecritest : zone privee inconnue");
             } else {
@@ -341,7 +341,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
                 let (written, read) = buffer.split_at_mut(8 * SECTOR);
                 let host = Host { base: EMMC };
                 let first = layout::private_base() + layout::TEST_FIRST;
-                clock::set_core_clock(&echo_sdk::board::CLOCK_232_MHZ);
+                clock::set_core_clock(&minirust_sdk::board::CLOCK_232_MHZ);
                 let (mut failures, mut wrong, mut slowest, mut first_failure) = (0u32, 0u32, 0u32, None);
                 for round in 0..40u32 {
                     let count = if round % 2 == 0 { 1 } else { 8 };
@@ -369,8 +369,8 @@ fn run(ctx: &mut Context, line: &[u8]) {
                     reply.push(b" | 1er echec tour ").decimal(round).push(b" cmd ").hex(index).push(b" STATUS ").hex(status).push(b" RINTSTS ").hex(interrupts).push(b" mots ").decimal(words);
                 }
                 // La lecture garde ses 232 MHz ; sinon, retour à la vitesse de repos.
-                if echo_sdk::mmc::internal_is_sd_nand() && !(ctx.player.is_active() && !ctx.player.is_paused()) {
-                    clock::set_core_clock(&echo_sdk::board::CLOCK_96_MHZ);
+                if minirust_sdk::mmc::internal_is_sd_nand() && !(ctx.player.is_active() && !ctx.player.is_paused()) {
+                    clock::set_core_clock(&minirust_sdk::board::CLOCK_96_MHZ);
                 }
             }
         }
@@ -409,7 +409,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
                         let n = frame.len().min(bytes.len() - 1);
                         bytes[..n].copy_from_slice(&frame[..n]);
                         crate::engine::trace::bytes("BT>", &bytes[..n + 1]);
-                        echo_sdk::bluetooth::send(&bytes[..n + 1]);
+                        minirust_sdk::bluetooth::send(&bytes[..n + 1]);
                     }
                 }
                 Some(b"calme") => ctx.bluetooth.quiet_for(10_000),
@@ -436,7 +436,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
         b"vitesse" => {
             let slow = first == Some(b"96");
             crate::engine::playback::player::force_slow_playback(slow, ctx.player.is_active());
-            reply.push(b"coeur ").decimal(echo_sdk::clock::core_hz() / 1_000_000).push(b" MHz");
+            reply.push(b"coeur ").decimal(minirust_sdk::clock::core_hz() / 1_000_000).push(b" MHz");
         }
         b"lire" => match first.and_then(hex) {
             Some(address) => {

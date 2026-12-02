@@ -1,12 +1,12 @@
 [package]
-name = "echo-diag"
+name = "minirust-diag"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Firmware de diagnostic de l'Echo Mini : processeur, fréquence et RAM du vrai lecteur"
 
 [[bin]]
-name = "echo-diag"
+name = "minirust-diag"
 path = "src/main.rs"
 test = false
 bench = false
@@ -16,7 +16,7 @@ bench = false
 etapes = []
 
 [dependencies]
-echo-sdk = { path = "../sdk" }
+minirust-sdk = { path = "../sdk" }
 
 [profile.release]
 opt-level = "s"

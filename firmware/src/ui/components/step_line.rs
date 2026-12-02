@@ -3,7 +3,7 @@
 //! Chaque action du moteur part en une ligne « ms LIBELLÉ valeurs », lisible depuis le PC
 //! (`/dev/ttyACM0`). Rien n'est dessiné à l'écran et rien n'attend de touche : l'interface
 //! reste celle de la version normale.
-use echo_sdk::{clock, usb};
+use minirust_sdk::{clock, usb};
 
 /// Écrit un nombre en décimal à la suite de `out`.
 fn push_number(out: &mut [u8], at: &mut usize, value: u32) {

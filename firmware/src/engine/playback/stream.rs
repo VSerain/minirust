@@ -1,6 +1,6 @@
 //! Lecture d'un morceau : la source remplit l'anneau, et cette partie le vide vers
 //! la sortie audio. `pump` est à appeler en boucle, il ne bloque jamais longtemps.
-use echo_sdk::{clock, interrupts};
+use minirust_sdk::{clock, interrupts};
 const REPORT_MS: u32 = 2000;
 use crate::engine::trace;
 use super::{feeder, health};
@@ -15,9 +15,9 @@ use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::storage::file::File;
 use crate::engine::effects::equalizer::Equalizer;
 use crate::engine::storage::settings::{Choice, Settings, EQ_BANDS};
-use echo_sdk::audio::{self, Rate};
+use minirust_sdk::audio::{self, Rate};
 use super::output;
-use echo_sdk::dma;
+use minirust_sdk::dma;
 
 const WAV_BITS: u32 = 16;
 const WAV_CHANNELS: u32 = 2;

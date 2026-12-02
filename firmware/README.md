@@ -1,4 +1,4 @@
-# echo-firmware
+# minirust-firmware
 
 Firmware libre de l'Echo Mini, écrit en Rust, construit sur `../sdk`.
 Il ne contient aucun accès direct aux registres.
@@ -7,7 +7,7 @@ Il ne contient aucun accès direct aux registres.
 ./firmware/build.sh
 ```
 
-Dépose ensuite `firmware/ECHORUST.IMG` dans l'émulateur, modèle 8 Go.
+Dépose ensuite `firmware/HIFIRUST.IMG` dans l'émulateur, modèle 8 Go.
 
 ## Organisation
 

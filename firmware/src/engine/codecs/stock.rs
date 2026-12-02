@@ -17,8 +17,8 @@ use super::modules;
 use crate::engine::playback::sink::Sink;
 use crate::engine::storage::fat::Volume;
 use crate::engine::storage::file::File;
-use echo_sdk::mmc::SECTOR;
-use echo_sdk::{clock, core1, mailbox};
+use minirust_sdk::mmc::SECTOR;
+use minirust_sdk::{clock, core1, mailbox};
 
 const CHANNEL_CONTROL: u32 = 0;
 const CHANNEL_DECODE: u32 = 1;

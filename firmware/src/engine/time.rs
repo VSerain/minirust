@@ -1,7 +1,7 @@
 //! Date et heure. Au démarrage, l'heure vient de l'horloge temps réel, qui la garde lecteur
 //! éteint ; si elle ne répond pas ou l'a perdue, de l'heure enregistrée à la dernière
 //! extinction. Ensuite le lecteur compte depuis ce moment.
-use echo_sdk::{clock, rtc};
+use minirust_sdk::{clock, rtc};
 
 const SECONDS_PER_DAY: u32 = 86_400;
 const FIRST_YEAR: u16 = 2000;

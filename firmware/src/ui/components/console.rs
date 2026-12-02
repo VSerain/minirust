@@ -1,6 +1,6 @@
 //! Console de texte : des lignes l'une sous l'autre, en police intégrée, sur fond noir.
 use crate::resources::console_font::{draw_char, ADVANCE, LINE_HEIGHT};
-use echo_sdk::display::{self, HEIGHT, WIDTH};
+use minirust_sdk::display::{self, HEIGHT, WIDTH};
 
 const MARGIN: u16 = 2;
 pub const COLUMNS: usize = ((WIDTH - 2 * MARGIN) / ADVANCE) as usize;

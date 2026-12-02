@@ -23,7 +23,7 @@ import tty
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_ELF = os.path.join(ROOT, 'firmware/target/etapes/thumbv7m-none-eabi/release/echo-firmware')
+DEFAULT_ELF = os.path.join(ROOT, 'firmware/target/etapes/thumbv7m-none-eabi/release/minirust-firmware')
 CODE_ADDRESS, DATA_ADDRESS = 0x03050000, 0x03004000
 CHUNK = 512
 REPLY_TIMEOUT = 5.0

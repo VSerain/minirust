@@ -28,7 +28,7 @@ SECTOR = 512
 # Decoder number, as the stock firmware sends it, and its module in the stock image.
 CODEC_NUMBERS = {0: 'mp3', 1: 'wma', 2: 'aac', 3: 'wav', 4: 'ogg', 6: 'flac', 7: 'alac', 8: 'ape', 9: 'dff', 10: 'dsf'}
 # Notre programme du cœur 1 (firmware/core1), rangé comme un décodeur sous ce numéro, si
-# build.sh l'a produit (dossier dans la variable ECHO_CORE1 : code.bin et data.bin).
+# build.sh l'a produit (dossier dans la variable MINIRUST_CORE1 : code.bin et data.bin).
 CORE1_NUMBER = 11
 CODEC_AREA_BYTES = PACK_OFFSET - CODEC_OFFSET
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
@@ -58,7 +58,7 @@ def codec_area(stock):
         code_at, code_len = add(f'{stock}/codecs/{name}.code.bin')
         data_at, data_len = add(f'{stock}/codecs/{name}.data.bin')
         struct.pack_into('<4I', directory, 16 + 16 * number, code_at, code_len, data_at, data_len)
-    core1 = os.environ.get('ECHO_CORE1')
+    core1 = os.environ.get('MINIRUST_CORE1')
     if core1:
         code_at, code_len = add(f'{core1}/code.bin')
         data_at, data_len = add(f'{core1}/data.bin')

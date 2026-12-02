@@ -14,7 +14,7 @@
 //! En version `etapes`, le même tampon sert la capture d'écran (`capture`) : l'écran est
 //! redessiné bande par bande, et part sur le port série.
 use crate::resources::Pack;
-use echo_sdk::display::{self, Rect};
+use minirust_sdk::display::{self, Rect};
 
 /// Un élément d'écran.
 pub trait Component {
@@ -138,8 +138,8 @@ pub use capture::capture;
 mod capture {
     use super::{band, draw_area, Layers};
     use crate::resources::Pack;
-    use echo_sdk::display::{self, Rect, HEIGHT, WIDTH};
-    use echo_sdk::{clock, usb};
+    use minirust_sdk::display::{self, Rect, HEIGHT, WIDTH};
+    use minirust_sdk::{clock, usb};
 
     /// Lignes par bande : tout le tampon de composition.
     const BAND_ROWS: usize = super::BAND_PIXELS / WIDTH as usize;

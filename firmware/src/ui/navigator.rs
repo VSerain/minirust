@@ -12,7 +12,7 @@ use crate::ui::components::status_bar;
 use crate::ui::context::Context;
 use crate::ui::gestures::Gesture;
 use crate::ui::render::{render, Dirty, Layers};
-use echo_sdk::keys::Key;
+use minirust_sdk::keys::Key;
 
 /// Ce qui arrive à un écran.
 #[derive(Clone, Copy)]

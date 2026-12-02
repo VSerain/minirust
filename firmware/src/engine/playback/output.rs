@@ -3,9 +3,9 @@
 //! Comme sur le firmware d'origine, chacun peut changer en pleine lecture.
 use crate::engine::storage::settings::{Choice, Settings};
 use core::sync::atomic::{AtomicBool, Ordering};
-use echo_sdk::audio::Rate;
-use echo_sdk::bluetooth;
-use echo_sdk::cs43131::{self, Filter, Gain};
+use minirust_sdk::audio::Rate;
+use minirust_sdk::bluetooth;
+use minirust_sdk::cs43131::{self, Filter, Gain};
 
 const FILTERS: [Filter; 5] = [
     Filter::FastMinimumPhase,
@@ -122,11 +122,11 @@ const CLOCK_ONLY_MS: u32 = 67;
 /// Au morceau suivant, l'horloge relancée rendait le son propre : sans cet arrêt-relance,
 /// le premier morceau après l'allumage grésillait encore parfois sur le vrai lecteur.
 pub fn finish_power_up(rate: Rate) {
-    echo_sdk::clock::delay_ms(CLOCK_ONLY_MS);
-    echo_sdk::audio::pause_clock();
+    minirust_sdk::clock::delay_ms(CLOCK_ONLY_MS);
+    minirust_sdk::audio::pause_clock();
     let _ = cs43131::prepare_output(rate.dac_code());
-    echo_sdk::clock::delay_ms(cs43131::QUIET_MS);
-    echo_sdk::audio::start(rate);
+    minirust_sdk::clock::delay_ms(cs43131::QUIET_MS);
+    minirust_sdk::audio::start(rate);
     let _ = cs43131::release_output(TO_BLUETOOTH.load(Ordering::Relaxed));
 }
 

@@ -1,6 +1,6 @@
 //! Niveau de la batterie, d'après sa tension. Seuils relevés sur le firmware d'origine.
 use core::sync::atomic::{AtomicU8, Ordering};
-use echo_sdk::{adc, clock, usb};
+use minirust_sdk::{adc, clock, usb};
 
 /// Tensions au-dessus desquelles l'icône gagne un cran, en millivolts.
 const LEVELS_MV: [u32; 4] = [3460, 3540, 3640, 3830];

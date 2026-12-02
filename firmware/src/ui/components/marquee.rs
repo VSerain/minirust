@@ -7,7 +7,7 @@ use super::text;
 use crate::resources::glyphs::Font;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Pack};
-use echo_sdk::display;
+use minirust_sdk::display;
 
 /// Temps entre deux pas, relevé sur le firmware d'origine.
 pub const STEP_MS: u32 = 500;
@@ -106,12 +106,12 @@ pub struct Scrolling {
 
 impl Scrolling {
     pub fn new(zone: Zone, text: Label) -> Scrolling {
-        Scrolling { marquee: Marquee::new(zone, text), started: false, next_step: echo_sdk::clock::now_ms() + STEP_MS }
+        Scrolling { marquee: Marquee::new(zone, text), started: false, next_step: minirust_sdk::clock::now_ms() + STEP_MS }
     }
 
     /// À chaque passage : avance d'un pas quand c'est l'heure, et signale sa zone.
     pub fn tick(&mut self, dirty: &mut crate::ui::render::Dirty) {
-        let now = echo_sdk::clock::now_ms();
+        let now = minirust_sdk::clock::now_ms();
         if now.wrapping_sub(self.next_step) as i32 >= 0 {
             self.next_step = now + STEP_MS;
             if self.marquee.advance() {

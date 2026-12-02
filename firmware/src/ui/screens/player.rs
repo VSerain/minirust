@@ -31,9 +31,9 @@ use crate::ui::gestures::Gesture;
 use crate::ui::navigator::{self, Event, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme;
-use echo_sdk::clock;
-use echo_sdk::display::Rect;
-use echo_sdk::keys::Key;
+use minirust_sdk::clock;
+use minirust_sdk::display::Rect;
+use minirust_sdk::keys::Key;
 
 const UNKNOWN: Text = Text(24);
 const TIME_Y: u16 = 158;

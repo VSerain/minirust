@@ -3,7 +3,7 @@
 //! Plusieurs curseurs indépendants sont possibles sur le même fichier : les
 //! conteneurs MP4 lisent en parallèle leurs tables et leurs données.
 use super::fat::{Entry, Volume};
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 
 pub const MAX_CURSORS: usize = 4;
 const NO_SECTOR: u32 = u32::MAX;

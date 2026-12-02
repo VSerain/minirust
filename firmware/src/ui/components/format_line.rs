@@ -4,7 +4,7 @@ use crate::engine::playback::stream::Stream;
 use crate::resources::glyphs::Font;
 use crate::resources::texts::Label;
 use crate::ui::theme;
-use echo_sdk::display::WIDTH;
+use minirust_sdk::display::WIDTH;
 
 const Y: u16 = 118;
 const COVER_CENTER_X: u16 = 241;
@@ -43,9 +43,9 @@ impl FormatLine {
 }
 
 impl crate::ui::render::Component for FormatLine {
-    fn area(&self) -> echo_sdk::display::Rect {
+    fn area(&self) -> minirust_sdk::display::Rect {
         let y = if self.cover { COVER_Y } else { Y };
-        echo_sdk::display::Rect::new(0, y, WIDTH, crate::resources::glyphs::SMALL_ROWS as u16)
+        minirust_sdk::display::Rect::new(0, y, WIDTH, crate::resources::glyphs::SMALL_ROWS as u16)
     }
 
     fn draw(&self, _pack: &mut crate::resources::Pack) {

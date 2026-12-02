@@ -1,7 +1,7 @@
 //! Pochette de l'écran de lecture. Elle recouvre le disque que porte le fond.
 use crate::engine::cover::{picture, SIZE};
 use crate::resources::{Image, Pack};
-use echo_sdk::display;
+use minirust_sdk::display;
 
 const X: u16 = 17;
 const Y: u16 = 22;

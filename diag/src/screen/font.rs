@@ -3,7 +3,7 @@
 //!
 //! Chaque caractère tient en 5 colonnes ; dans chaque octet, le bit 0 est la ligne du haut.
 //! Les minuscules s'affichent en majuscules.
-use echo_sdk::display;
+use minirust_sdk::display;
 
 pub const GLYPH_WIDTH: u16 = 5;
 pub const GLYPH_HEIGHT: u16 = 7;

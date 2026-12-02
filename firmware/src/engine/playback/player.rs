@@ -7,11 +7,11 @@
 /// 96 MHz le cœur 1 met 22 ms à décoder une trame MP3 de 26 ms : sans marge, le son se
 /// hachait. Seulement sur le 512 Mo, dont l'horloge de stockage à 232 MHz est connue.
 fn set_speed(fast: bool) {
-    if !echo_sdk::mmc::internal_is_sd_nand() {
+    if !minirust_sdk::mmc::internal_is_sd_nand() {
         return;
     }
     let fast = fast && !SLOW_PLAYBACK.load(core::sync::atomic::Ordering::Relaxed);
-    clock::set_core_clock(if fast { &echo_sdk::board::CLOCK_232_MHZ } else { &echo_sdk::board::CLOCK_96_MHZ });
+    clock::set_core_clock(if fast { &minirust_sdk::board::CLOCK_232_MHZ } else { &minirust_sdk::board::CLOCK_96_MHZ });
 }
 
 /// Version `etapes`, commande `vitesse` : lecture à 96 MHz, pour mesurer si la marge suffit
@@ -31,7 +31,7 @@ const PUMP_BUDGET_MS: u32 = 8;
 const COVER_TICK_MS: u32 = 12;
 use crate::engine::events::{self, Notice};
 use super::feeder;
-use echo_sdk::clock;
+use minirust_sdk::clock;
 use super::output;
 use super::playlist;
 use super::stream::Stream;

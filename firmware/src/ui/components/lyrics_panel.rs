@@ -6,7 +6,7 @@ use crate::resources::glyphs::Font;
 use crate::resources::texts::Label;
 use crate::resources::{Image, Pack};
 use crate::ui::theme;
-use echo_sdk::display::rgb;
+use minirust_sdk::display::rgb;
 
 const PANEL_X: u16 = 161;
 const PANEL_Y: u16 = 50;
@@ -62,8 +62,8 @@ pub struct LyricsPanel {
 }
 
 impl crate::ui::render::Component for LyricsPanel {
-    fn area(&self) -> echo_sdk::display::Rect {
-        echo_sdk::display::Rect::new(PANEL_X, PANEL_Y, self.size.0, self.size.1)
+    fn area(&self) -> minirust_sdk::display::Rect {
+        minirust_sdk::display::Rect::new(PANEL_X, PANEL_Y, self.size.0, self.size.1)
     }
 
     fn draw(&self, pack: &mut Pack) {

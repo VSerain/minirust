@@ -6,7 +6,7 @@
 //! `etapes`, la mesure de ce que chaque tâche consomme. Une ligne `TACHES` part toutes les
 //! deux secondes sur le port série : temps de chaque tâche, temps hors des tâches (dessin des
 //! écrans) et temps passé à dormir. Ensemble, ils couvrent toute la fenêtre.
-use echo_sdk::{clock, interrupts};
+use minirust_sdk::{clock, interrupts};
 
 /// Les tâches, dans l'ordre où elles passent quand plusieurs sont dues.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,7 +123,7 @@ mod stats {
     use super::{Task, COUNT};
     use crate::engine::trace;
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-    use echo_sdk::clock;
+    use minirust_sdk::clock;
 
     const REPORT_MS: u32 = 2000;
     const US_PER_MS: u32 = 1000;

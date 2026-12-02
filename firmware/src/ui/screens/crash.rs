@@ -6,10 +6,10 @@
 //! Deux origines : une panique Rust (message et ligne du code), ou une faute du processeur
 //! et une interruption inattendue, que le SDK transmet (`probe::on_crash`).
 use crate::ui::components::console::{Console, Line, COLUMNS};
-use echo_sdk::display::rgb;
-use echo_sdk::keys::{self, Key};
-use echo_sdk::probe::Crash;
-use echo_sdk::{backlight, display, power};
+use minirust_sdk::display::rgb;
+use minirust_sdk::keys::{self, Key};
+use minirust_sdk::probe::Crash;
+use minirust_sdk::{backlight, display, power};
 
 const ALARM: u16 = rgb(255, 80, 80);
 const TEXT: u16 = rgb(220, 220, 220);

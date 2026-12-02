@@ -1,6 +1,6 @@
 //! Texte. Tous les textes sont en UTF-16, comme les noms de fichiers et la police.
 use crate::resources::glyphs::{self, Font};
-use echo_sdk::display;
+use minirust_sdk::display;
 
 /// Largeur d'un texte en pixels.
 pub fn width(text: &[u16]) -> u16 {

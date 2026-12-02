@@ -1,5 +1,5 @@
 //! Le processeur : ce qu'il dit être, et à quelle vitesse il tourne vraiment.
-use echo_sdk::{clock, cpu};
+use minirust_sdk::{clock, cpu};
 
 /// Fabricant ARM dans `CPUID`.
 const IMPLEMENTER_ARM: u32 = 0x41;

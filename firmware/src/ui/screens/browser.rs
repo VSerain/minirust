@@ -17,8 +17,8 @@ use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme::{self, VISIBLE_ROWS};
 use drive_select::DrivesFrame;
-use echo_sdk::display::Rect;
-use echo_sdk::keys::Key;
+use minirust_sdk::display::Rect;
+use minirust_sdk::keys::Key;
 
 const ICON_OFFSET: u16 = 6;
 const ICON_TOP: u16 = 5;

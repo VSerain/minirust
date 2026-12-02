@@ -4,7 +4,7 @@
 //! Rien n'est détruit : chaque mot testé est remis à sa valeur, les interruptions coupées.
 //! La zone où ce firmware tourne (code et pile) n'est pas touchée : elle compte comme
 //! présente, puisqu'on y tourne.
-use echo_sdk::{interrupts, probe};
+use minirust_sdk::{interrupts, probe};
 
 /// Un mot testé par bloc.
 pub const BLOCK_BYTES: u32 = 1024;
@@ -87,6 +87,6 @@ pub fn measure() -> [Zone; 2] {
     probe::precise_faults();
     // La mise en route coupe l'horloge de la RAM du cœur 1 : sans elle, le vrai lecteur y
     // lisait « 0 KO VIDE ». On l'alimente comme avant d'y copier un décodeur.
-    echo_sdk::core1::hold();
+    minirust_sdk::core1::hold();
     ZONES.map(|(name, base, limit)| measure_zone(name, base, limit))
 }

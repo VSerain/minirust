@@ -12,9 +12,9 @@ use crate::engine::playback::sink::Sink;
 use crate::engine::storage::fat::Volume;
 use crate::engine::storage::file::File;
 use crate::engine::trace;
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 use core::sync::atomic::{AtomicBool, Ordering};
-use echo_sdk::{clock, core1, mailbox};
+use minirust_sdk::{clock, core1, mailbox};
 
 const CURSOR: usize = 0;
 const CHANNEL_CONTROL: u32 = 0;

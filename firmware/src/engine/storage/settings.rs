@@ -6,7 +6,7 @@ use crate::engine::time::DEFAULT_SECONDS;
 use super::drives::Drive;
 use super::layout;
 use crate::resources::texts::{self, Label};
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 
 /// Secteur des réglages, dans nos données (`layout`).
 const LBA: u32 = 0;

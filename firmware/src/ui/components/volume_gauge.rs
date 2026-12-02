@@ -4,7 +4,7 @@
 //! 60, soit une pour deux niveaux. Elles partent de la droite, ou de la gauche si les
 //! touches de volume sont inversées.
 use crate::resources::{Image, Pack};
-use echo_sdk::display::{self, Rect};
+use minirust_sdk::display::{self, Rect};
 
 const LAST_TICK_X: u16 = 277;
 const FIRST_TICK_X: u16 = 41;

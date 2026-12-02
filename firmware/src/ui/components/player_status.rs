@@ -33,8 +33,8 @@ impl PlayerStatus {
 }
 
 impl crate::ui::render::Component for PlayerStatus {
-    fn area(&self) -> echo_sdk::display::Rect {
-        echo_sdk::display::Rect::new(FILTER_X, 0, crate::ui::components::status_bar::BAR.right() - FILTER_X, crate::ui::components::status_bar::BAR.height)
+    fn area(&self) -> minirust_sdk::display::Rect {
+        minirust_sdk::display::Rect::new(FILTER_X, 0, crate::ui::components::status_bar::BAR.right() - FILTER_X, crate::ui::components::status_bar::BAR.height)
     }
 
     fn draw(&self, pack: &mut Pack) {

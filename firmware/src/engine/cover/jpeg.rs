@@ -11,7 +11,7 @@
 use super::{picture, Place, SIZE};
 use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::storage::file::File;
-use echo_sdk::mmc::SECTOR;
+use minirust_sdk::mmc::SECTOR;
 
 const CURSOR: usize = 0;
 /// Lu d'une seule commande quand les secteurs se suivent : un secteur à la fois, une
@@ -209,7 +209,7 @@ impl Decoder {
         decoder.file = File::new(entry);
         decoder.file.seek(CURSOR, place.offset);
         decoder.end = place.offset + place.length;
-        (decoder.steps, decoder.working_ms, decoder.skipped, decoder.started_ms) = (0, 0, 0, echo_sdk::clock::now_ms());
+        (decoder.steps, decoder.working_ms, decoder.skipped, decoder.started_ms) = (0, 0, 0, minirust_sdk::clock::now_ms());
         (decoder.at, decoder.filled, decoder.bits, decoder.bit_count, decoder.marker) = (0, 0, 0, 0, None);
         (decoder.restart_interval, decoder.mcu_row, decoder.out_row, decoder.width) = (0, 0, 0, 0);
         (decoder.across, decoder.out_column) = (0, 0);
@@ -514,10 +514,10 @@ impl Decoder {
         while end_row < self.out_height && end_row * self.height / self.out_height < top + mcu_height {
             end_row += 1;
         }
-        let started = echo_sdk::clock::now_ms();
+        let started = minirust_sdk::clock::now_ms();
         self.steps += 1;
         let mut stop = self.across;
-        while stop < self.mcus_across && (stop == self.across || (echo_sdk::clock::now_ms().wrapping_sub(started) < budget_ms && !wanted())) {
+        while stop < self.mcus_across && (stop == self.across || (minirust_sdk::clock::now_ms().wrapping_sub(started) < budget_ms && !wanted())) {
             let across = stop;
             stop += 1;
             if self.restart_interval != 0 {
@@ -554,7 +554,7 @@ impl Decoder {
             }
         }
         self.across = stop;
-        self.working_ms += echo_sdk::clock::now_ms().wrapping_sub(started);
+        self.working_ms += minirust_sdk::clock::now_ms().wrapping_sub(started);
         if stop < self.mcus_across {
             return false;
         }
@@ -563,7 +563,7 @@ impl Decoder {
         self.mcu_row += 1;
         let done = self.mcu_row * mcu_height >= self.height;
         if done {
-            let ms = echo_sdk::clock::now_ms().wrapping_sub(self.started_ms);
+            let ms = minirust_sdk::clock::now_ms().wrapping_sub(self.started_ms);
             // Titre long : la pochette couvre le début de la ligne.
             let values = [self.steps, self.skipped, self.working_ms, ms];
             crate::engine::trace::status("POCHETTE PAS SAUT DANS MS", &values);

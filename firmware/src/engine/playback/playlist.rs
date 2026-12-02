@@ -19,7 +19,7 @@ pub fn random() -> u32 {
         // Semé au premier tirage par l'horloge en µs : il arrive après un temps qui dépend de
         // l'utilisateur, donc la suite change d'un allumage à l'autre. Avec une graine fixe,
         // chaque allumage rejouait les mêmes titres dans le même ordre.
-        x = echo_sdk::clock::now_us().wrapping_mul(0x9E37_79B9) | 1;
+        x = minirust_sdk::clock::now_us().wrapping_mul(0x9E37_79B9) | 1;
     }
     x ^= x << 13;
     x ^= x >> 17;

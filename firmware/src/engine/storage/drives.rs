@@ -1,9 +1,9 @@
 //! Les deux supports du lecteur : mémoire interne et carte SD.
 use super::fat::{Entry, Volume, CARD_MBR, EXFAT_LABEL, EXFAT_LABEL_AT, FAT32_LABEL_AT};
 use super::layout;
-use echo_sdk::clock;
-use echo_sdk::mmc::{self, Host, EMMC, SD, SECTOR};
-use echo_sdk::usb::storage::{Lun, LUNS};
+use minirust_sdk::clock;
+use minirust_sdk::mmc::{self, Host, EMMC, SD, SECTOR};
+use minirust_sdk::usb::storage::{Lun, LUNS};
 
 fn le32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])

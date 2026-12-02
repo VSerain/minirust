@@ -16,11 +16,11 @@ use crate::ui::components::{balance_gauge, text};
 use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
-use echo_sdk::display::Rect;
+use minirust_sdk::display::Rect;
 use super::{bluetooth, clock, custom_eq, system_settings, time_setting, volume};
 use crate::engine::effects::equalizer::CUSTOM;
 use crate::ui::theme::{self, VISIBLE_ROWS};
-use echo_sdk::keys::Key;
+use minirust_sdk::keys::Key;
 
 const ICON_OFFSET: u16 = 0;
 /// Haut des icônes de gauche sous le haut de la ligne. L'origine les place un pixel plus
@@ -141,7 +141,7 @@ fn info_lines(ctx: &mut Context) -> [Label; VISIBLE_ROWS] {
     }
     // Lectures refaites après une erreur signalée par le contrôleur (carte ou mémoire).
     lines[5] = Label::ascii(b"Erreurs lecture: ");
-    for c in text::number(echo_sdk::mmc::data_errors(), &mut digits) {
+    for c in text::number(minirust_sdk::mmc::data_errors(), &mut digits) {
         lines[5].push(*c);
     }
     lines

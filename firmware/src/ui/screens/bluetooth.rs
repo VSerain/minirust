@@ -11,9 +11,9 @@ use crate::ui::context::Context;
 use crate::ui::navigator::{self, Event, Input, Nav, Screen};
 use crate::ui::render::{render_all, Component, Dirty, Layers};
 use crate::ui::theme;
-use echo_sdk::clock;
-use echo_sdk::display::Rect;
-use echo_sdk::keys::Key;
+use minirust_sdk::clock;
+use minirust_sdk::display::Rect;
+use minirust_sdk::keys::Key;
 
 const SEARCHING: Text = Text(123);
 /// Titre de la liste pendant une connexion, puis message de réussite, comme l'origine.
