@@ -136,10 +136,16 @@ impl Ring {
     /// Abandonne tout ce qui n'a pas encore été joué.
     pub fn clear(&mut self) {
         set_read(write());
+        if in_core1() {
+            crate::engine::codecs::ours::wake();
+        }
     }
 
     /// Libère `count` échantillons déjà joués.
     pub fn release(&mut self, count: usize) {
         set_read(read().wrapping_add(count));
+        if in_core1() {
+            crate::engine::codecs::ours::wake_for_space(self.free() as u32);
+        }
     }
 }

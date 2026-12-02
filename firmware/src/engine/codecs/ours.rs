@@ -53,9 +53,12 @@ fn wait_for(ready: impl Fn() -> bool) -> bool {
 /// lecture de la mémoire partagée, il bloquait le bus, et le cœur 0 se figeait ensuite à sa
 /// première écriture dans la RAM du cœur 1 (vrai lecteur, changement de morceau).
 pub fn halt() {
-    if RUNNING.swap(false, Ordering::Relaxed) {
+    // `RUNNING` reste vrai jusqu'à ce que le cœur 1 soit garé : `send` le réveille s'il dort
+    // (en fin de morceau, il dort jusqu'à la commande suivante).
+    if RUNNING.load(Ordering::Relaxed) {
         let parked = wait_for(|| api::get(api::W_COMMAND_DONE) == api::get(api::W_COMMAND_SEQ))
             && send(api::PARK, &[]).is_some_and(|sequence| wait_for(|| done(sequence)));
+        RUNNING.store(false, Ordering::Relaxed);
         if !parked {
             trace::step("COEUR 1 : PAS DE SOMMEIL");
         }
@@ -79,6 +82,24 @@ pub struct OurCodec {
     playing: bool,
 }
 
+/// Réveille le cœur 1 s'il dort : il vient d'avoir de quoi faire.
+pub fn wake() {
+    // Ce qui vient d'être écrit (place, commande, octets) doit être visible du cœur 1 avant de
+    // lire son drapeau : sinon chacun peut lire l'ancien état de l'autre, et le réveil se perd.
+    api::fence();
+    if RUNNING.load(Ordering::Relaxed) && api::get(api::W_SLEEPING) != 0 {
+        mailbox::send(api::WAKE_CHANNEL, api::WAKE, 0);
+    }
+}
+
+/// Le son vient de libérer de la place dans l'anneau (`free` mots) : réveille le cœur 1 s'il
+/// en attendait autant.
+pub fn wake_for_space(free: u32) {
+    if free >= api::get(api::W_WAKE_WORDS) {
+        wake();
+    }
+}
+
 fn file_free() -> u32 {
     api::FILE_BYTES - api::get(api::W_FILE_WRITE).wrapping_sub(api::get(api::W_FILE_READ))
 }
@@ -96,6 +117,7 @@ fn send(command: u32, args: &[u32]) -> Option<u32> {
     api::fence();
     let sequence = sequence.wrapping_add(1);
     api::set(api::W_COMMAND_SEQ, sequence);
+    wake();
     Some(sequence)
 }
 
@@ -167,6 +189,7 @@ impl OurCodec {
             api::set(api::W_FILE_END, 0);
             api::fence();
             api::set(api::W_FILE_SEEK_DONE, request);
+            wake();
         }
         if api::get(api::W_FILE_END) != 0 || file_free() < FILE_TOP_UP {
             return;
@@ -182,10 +205,12 @@ impl OurCodec {
             let count = self.file.read(CURSOR, volume, (api::FILE_BASE + start) as *mut u8, wanted);
             if count == 0 {
                 api::set(api::W_FILE_END, 1);
+                wake();
                 return;
             }
             api::fence();
             api::set(api::W_FILE_WRITE, write.wrapping_add(count as u32));
+            wake();
             budget = budget.saturating_sub(count.max(SECTOR));
         }
     }
@@ -217,6 +242,7 @@ impl OurCodec {
             api::fence();
             api::set(api::W_PCM_READ, api::get(api::W_PCM_START));
             self.seeking = None;
+            wake();
         }
     }
 

@@ -262,7 +262,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
             }
             let permille = if total == 0 { 0 } else { (work as u64 * 1000 / total as u64) as u32 };
             let per_second = if frames == 0 { 0 } else { (work as u64 * now[3] as u64 / frames as u64 / 1000) as u32 };
-            reply.push(b"charge coeur 1 : ").decimal(permille / 10).push(b",").decimal(permille % 10).push(b" % sur ").decimal(total / 1000).push(b" k cycles, ").decimal(per_second).push(b" k cycles par seconde de son, ").decimal(frames).push(b" trames");
+            reply.push(b"charge coeur 1 : ").decimal(permille / 10).push(b",").decimal(permille % 10).push(b" % sur ").decimal(total / 1000).push(b" k cycles, ").decimal(per_second).push(b" k cycles par seconde de son, ").decimal(frames).push(b" trames, reveils mailbox ").decimal(api::get(api::W_WAKES_MAILBOX)).push(b" manques ").decimal(api::get(api::W_WAKES_TICK)).push(b" a vide ").decimal(api::get(api::W_WAKES_IDLE));
         }
         b"pile" => {
             reply.push(b"pile : au plus ").decimal(stack_used()).push(b" octets sur ").decimal(STACK_TOP - STACK_BOTTOM);

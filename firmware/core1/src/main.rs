@@ -5,7 +5,8 @@
 //! mailbox ne sert plus qu'à annoncer « prêt » au démarrage.
 //!
 //! Petit moteur d'exécution propre à ce cœur : une boucle qui prend les commandes, puis, s'il y
-//! a de la place dans l'anneau, décode un bloc, le passe dans l'égaliseur et l'y écrit.
+//! a de la place dans l'anneau, décode un bloc, le passe dans l'égaliseur et l'y écrit. Sans
+//! rien à faire, il dort (`sleep_until`) jusqu'au réveil par le cœur 0.
 #![no_std]
 #![no_main]
 
@@ -35,7 +36,8 @@ const BLOCK_WORDS: u32 = 2 * 1152;
 const SHIFT_16_BITS: u32 = 16;
 const SHIFT_24_BITS: u32 = 8;
 
-/// SysTick du cœur, propre à chaque cœur : il mesure la charge. Le RKnano n'a pas le compteur
+/// SysTick du cœur, propre à chaque cœur : il mesure la charge, et réveille le cœur à
+/// chaque tour au cas où un réveil du cœur 0 manquerait. Le RKnano n'a pas le compteur
 /// de cycles du DWT (son `DWT_CTRL` vaut 0x4F000000, `NOCYCCNT` levé). SysTick compte à
 /// rebours sur 24 bits à la vitesse du cœur, sans interruption : il fait le tour en un peu
 /// plus de 0,1 s à 144 MHz, et `cycles` doit donc être appelé plus souvent (chaque tour de
@@ -43,8 +45,17 @@ const SHIFT_24_BITS: u32 = 8;
 const SYST_CSR: u32 = 0xE000_E010;
 const SYST_RVR: u32 = 0xE000_E014;
 const SYST_CVR: u32 = 0xE000_E018;
-/// Horloge du cœur, compteur lancé, sans interruption.
-const SYST_CORE_CLOCK_ENABLE: u32 = 0b101;
+/// Horloge du cœur, compteur lancé, interruption à chaque tour (jamais prise : interruptions
+/// masquées, elle ne fait que sortir de `wfi`).
+const SYST_CORE_CLOCK_ENABLE: u32 = 0b111;
+/// Interruptions en attente : SysTick (`ICSR`), mailbox (`NVIC`).
+const SCB_ICSR: u32 = 0xE000_ED04;
+const PENDSTCLR: u32 = 1 << 25;
+const NVIC_ISER0: u32 = 0xE000_E100;
+const NVIC_ICPR0: u32 = 0xE000_E280;
+const NVIC_ISPR0: u32 = 0xE000_E200;
+/// Mailbox, canal 0 vers le cœur 1 : IRQ 9.
+const MAILBOX_IRQ: u32 = 1 << 9;
 const SYST_MASK: u32 = 0xFF_FFFF;
 
 /// Dernière valeur lue de SysTick, et cycles cumulés.
@@ -70,6 +81,35 @@ fn start_cycle_counter() {
         core::ptr::write_volatile(SYST_CSR as *mut u32, SYST_CORE_CLOCK_ENABLE);
         SYST_LAST = core::ptr::read_volatile(SYST_CVR as *const u32) & SYST_MASK;
     }
+}
+
+/// Dort jusqu'à ce que `ready` soit vrai, ou au plus un tour de SysTick. Le cœur 0 voit
+/// `W_SLEEPING` et réveille le cœur par la mailbox après avoir changé ce que `ready` lit :
+/// s'il le fait entre la vérification et `wfi`, l'interruption reste en attente et `wfi`
+/// rend la main aussitôt.
+pub fn sleep_until(ready: impl Fn() -> bool) {
+    mailbox::clear();
+    unsafe {
+        core::ptr::write_volatile(NVIC_ICPR0 as *mut u32, MAILBOX_IRQ);
+        core::ptr::write_volatile(SCB_ICSR as *mut u32, PENDSTCLR);
+    }
+    api::set(api::W_SLEEPING, 1);
+    api::fence();
+    if !ready() {
+        unsafe { core::arch::asm!("dsb", "wfi") };
+        let by_mailbox = unsafe { core::ptr::read_volatile(NVIC_ISPR0 as *const u32) } & MAILBOX_IRQ != 0;
+        let word = if by_mailbox {
+            api::W_WAKES_MAILBOX
+        } else if ready() {
+            api::W_WAKES_TICK
+        } else {
+            api::W_WAKES_IDLE
+        };
+        api::set(word, api::get(word).wrapping_add(1));
+    }
+    api::set(api::W_SLEEPING, 0);
+    // Le compteur de 24 bits a pu faire un tour pendant le sommeil.
+    cycles();
 }
 
 /// Fiche de résultat d'un décodeur : position, durée, débit, bits, fréquence, puis l'adresse
@@ -207,16 +247,23 @@ impl Engine {
         api::set(api::W_COMMAND_DONE, sequence);
     }
 
+    /// Une commande attend.
+    fn has_command(&self) -> bool {
+        api::get(api::W_COMMAND_SEQ) != api::get(api::W_COMMAND_DONE)
+    }
+
+    /// Un morceau joue et l'anneau a la place d'un bloc.
+    fn can_work(&self) -> bool {
+        let free = api::PCM_WORDS - api::get(api::W_PCM_WRITE).wrapping_sub(api::get(api::W_PCM_READ));
+        self.decoder.is_some() && api::get(api::W_STATUS) == api::PLAYING && free >= BLOCK_WORDS
+    }
+
     /// Décode un bloc s'il y a de la place dans l'anneau ; vrai si du travail a été fait.
     fn work(&mut self) -> bool {
-        if api::get(api::W_STATUS) != api::PLAYING {
+        if !self.can_work() {
             return false;
         }
         let write = api::get(api::W_PCM_WRITE);
-        let free = api::PCM_WORDS - write.wrapping_sub(api::get(api::W_PCM_READ));
-        if free < BLOCK_WORDS {
-            return false;
-        }
         let Some(decoder) = self.decoder.as_mut() else { return false };
         // Compté comme travail : le décodage (attente d'octets du fichier comprise), le
         // traitement et l'écriture dans l'anneau.
@@ -284,6 +331,10 @@ pub unsafe extern "C" fn reset() -> ! {
     api::set(api::W_VERSION, api::VERSION);
     api::fence();
     api::set(api::W_MAGIC, api::MAGIC);
+    api::set(api::W_WAKE_WORDS, BLOCK_WORDS);
+    // Aucune interruption n'est prise (pas de table) : elles ne servent qu'à sortir de `wfi`.
+    core::arch::asm!("cpsid i");
+    core::ptr::write_volatile(NVIC_ISER0 as *mut u32, MAILBOX_IRQ);
     start_cycle_counter();
     mailbox::open();
     mailbox::send(Channel::Control, READY, 0);
@@ -291,7 +342,9 @@ pub unsafe extern "C" fn reset() -> ! {
     loop {
         api::set(api::W_NOW_CYCLES, cycles());
         engine.command();
-        engine.work();
+        if !engine.work() {
+            sleep_until(|| engine.has_command() || engine.can_work());
+        }
     }
 }
 

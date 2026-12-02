@@ -1,5 +1,5 @@
 //! Octets du fichier, pris dans le tampon que le cœur 0 remplit à l'avance (`core1_api`).
-//! Le cœur 0 seul touche au stockage ; ici, on attend s'il n'a encore rien apporté.
+//! Le cœur 0 seul touche au stockage ; ici, on dort s'il n'a encore rien apporté.
 use crate::api;
 
 /// Lit au plus `into.len()` octets à la position courante ; rend le nombre lu (0 à la fin).
@@ -17,6 +17,7 @@ pub fn read(into: &mut [u8]) -> usize {
         if api::get(api::W_FILE_END) != 0 && api::get(api::W_FILE_WRITE) == read {
             return 0;
         }
+        crate::sleep_until(|| api::get(api::W_FILE_WRITE) != read || api::get(api::W_FILE_END) != 0);
     };
     api::fence();
     let start = read % api::FILE_BYTES;
@@ -47,6 +48,8 @@ pub fn seek(position: u32) {
     api::set(api::W_FILE_SEEK_OFFSET, position);
     api::fence();
     api::set(api::W_FILE_SEEK_SEQ, sequence);
-    while api::get(api::W_FILE_SEEK_DONE) != sequence {}
+    while api::get(api::W_FILE_SEEK_DONE) != sequence {
+        crate::sleep_until(|| api::get(api::W_FILE_SEEK_DONE) == sequence);
+    }
     api::fence();
 }

@@ -18,7 +18,7 @@
 /// Début de la mémoire partagée, après le code (128 Ko) et les données (96 Ko) du cœur 1.
 pub const BASE: u32 = 0x0103_8000;
 pub const MAGIC: u32 = u32::from_le_bytes(*b"EC1A");
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 const HEADER_BYTES: u32 = 0x1000;
 
 /// Anneau du son : 64 Ko, 8 192 trames (~0,19 s à 44,1 kHz).
@@ -72,6 +72,17 @@ pub const W_BLOCKS: u32 = 19;
 pub const W_WORK_CYCLES: u32 = 20;
 pub const W_NOW_CYCLES: u32 = 21;
 pub const W_FRAMES: u32 = 22;
+/// Cœur 1 : 1 quand il va dormir, faute de travail (`wfi`). Le cœur 0 le réveille alors par
+/// la mailbox (`WAKE`) dès qu'il lui donne de quoi faire : commande, octets du fichier,
+/// déplacement servi, ou au moins `W_WAKE_WORDS` mots libres dans l'anneau du son. Sans
+/// réveil, le cœur 1 se réveille de lui-même à chaque tour de son SysTick (~50 ms).
+pub const W_SLEEPING: u32 = 23;
+pub const W_WAKE_WORDS: u32 = 24;
+/// Cœur 1, mesures : réveils par la mailbox ; par SysTick seul avec du travail en attente (un
+/// réveil manqué) ; par SysTick seul sans rien à faire (il se rendort).
+pub const W_WAKES_MAILBOX: u32 = 25;
+pub const W_WAKES_TICK: u32 = 26;
+pub const W_WAKES_IDLE: u32 = 27;
 /// Arguments de la commande (cœur 0).
 pub const W_ARGS: u32 = 32;
 pub const ARGS: u32 = 32;
@@ -93,6 +104,10 @@ pub const PLAY: u32 = 5;
 /// Le cœur 1 rend le numéro puis dort ; arrêté en pleine lecture de la mémoire partagée, il
 /// bloquait le bus, et le cœur 0 se figeait à sa première écriture dans cette RAM.
 pub const PARK: u32 = 6;
+
+/// Réveil du cœur 1 : message sur le canal 0 de la mailbox (seule l'interruption compte).
+pub const WAKE_CHANNEL: u32 = 0;
+pub const WAKE: u32 = 0x10;
 
 // États.
 pub const IDLE: u32 = 0;
