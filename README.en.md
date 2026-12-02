@@ -59,8 +59,8 @@ diagnostic build in `firmware/etapes/` (serial console over USB, debug mode).
 The firmware recreates the stock interface and behaviour: file browser, media library
 (artists, albums, genres, `.m3u` playlists, shuffle), playback screen with cover art and
 lyrics, equalizers including a custom one, filter, gain, balance, themes, clock, Bluetooth,
-USB storage, playback resume. MP3 and FLAC are decoded by our second-core program; other
-formats still go through the stock decoders.
+USB storage, playback resume. MP3, FLAC and WAV are decoded by our second-core program;
+other formats are not played.
 
 A few differences are intended: one media library for internal memory and SD card, titles
 rather than file names, `.m3u` playlists in the library. The full list is in

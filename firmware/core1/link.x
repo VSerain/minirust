@@ -1,8 +1,8 @@
-/* Programme du cœur 1, chargé par le cœur 0 comme un décodeur d'origine
- * (`engine/codecs/modules.rs`) : le code à 0x01000000, avec la pile et le point d'entrée dans
- * ses deux premiers mots ; les données à 0x01020000. Toute la RAM est mise à zéro avant la
- * copie, `.bss` compris. Le cœur 0 écrit ensuite une table d'horloges (34 mots) au début des
- * données : on lui laisse ces 256 octets. */
+/* Programme du cœur 1, chargé par le cœur 0 (`engine/codecs/modules.rs`) : le code à
+ * 0x01000000, avec la pile et le point d'entrée dans ses deux premiers mots ; les données à
+ * 0x01020000. Toute la RAM est mise à zéro avant la copie, `.bss` compris. Les 256 premiers
+ * octets des données restent libres : le cœur 0 y écrivait la table d'horloges des décodeurs
+ * d'origine, retirés depuis ; gardés pour ne rien déplacer. */
 MEMORY
 {
   CODE (rx) : ORIGIN = 0x01000000, LENGTH = 0x20000

@@ -5,7 +5,7 @@
 //!
 //! Deux emplacements possibles. Pour notre programme du cœur 1, l'anneau est celui de la
 //! mémoire partagée (`core1_api`) : le cœur 1 l'écrit, le DMA de la sortie le lit directement,
-//! et le cœur 0 n'a plus rien à recopier. Sinon (décodeurs d'origine, WAV du cœur 0), il est
+//! et le cœur 0 n'a plus rien à recopier. Sinon (WAV du cœur 0), il est
 //! dans la SRAM du cœur 0. Les compteurs ne font qu'augmenter, leur différence donne le
 //! remplissage ; les deux tailles sont des puissances de deux, et l'index reste juste quand ils
 //! repassent par zéro.
@@ -106,22 +106,6 @@ impl Ring {
         // L'interruption ne doit voir le nouveau compteur qu'une fois l'échantillon écrit.
         compiler_fence(Ordering::Release);
         set_write(position.wrapping_add(1));
-    }
-
-    /// Place libre contiguë à l'écriture, à remplir puis à valider par `commit`. Remplir un
-    /// bloc puis avancer le compteur une fois coûte bien moins sur le vrai lecteur qu'un
-    /// `push` (compteur et barrière) par échantillon.
-    pub fn spare(&mut self) -> &'static mut [u32] {
-        let start = write() % capacity();
-        let count = self.free().min(capacity() - start);
-        &mut samples()[start..start + count]
-    }
-
-    /// Valide `count` échantillons écrits dans `spare`.
-    pub fn commit(&mut self, count: usize) {
-        // L'interruption ne doit voir le nouveau compteur qu'une fois les échantillons écrits.
-        compiler_fence(Ordering::Release);
-        set_write(write().wrapping_add(count));
     }
 
     /// Plus longue suite d'échantillons sans repasser par le début, limitée à `limit`.

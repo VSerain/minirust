@@ -56,8 +56,8 @@ version de diagnostic dans `firmware/etapes/` (console série par USB, mode debu
 Le firmware refait l'interface et le comportement de l'origine : explorateur, médiathèque
 (artistes, albums, genres, listes `.m3u`, lecture aléatoire), écran de lecture avec
 pochettes et paroles, égaliseurs dont un personnalisé, filtre, gain, balance, thèmes,
-horloge, Bluetooth, stockage USB, reprise de lecture. MP3 et FLAC sont décodés par notre
-programme du second cœur ; les autres formats passent encore par les décodeurs d'origine.
+horloge, Bluetooth, stockage USB, reprise de lecture. MP3, FLAC et WAV sont décodés par
+notre programme du second cœur ; les autres formats ne sont pas lus.
 
 Quelques différences sont voulues : médiathèque commune à la mémoire interne et à la carte,
 titres plutôt que noms de fichiers, listes `.m3u` dans la médiathèque. La liste complète est

@@ -6,8 +6,9 @@ Without STOCK_DIR, the image holds only the code (diag/ uses this), still padded
 
 With STOCK_DIR, also writes MINIRUST.IMG next to OUT.IMG: the same image for the 512 MB model.
 
-STOCK_DIR is what extract_stock.py produced: images, font, texts and audio decoders
-are built from those files. The result contains FiiO content: fine for personal use,
+STOCK_DIR is what extract_stock.py produced: images, font and texts are built from those
+files. Audio is decoded by our core 1 program (firmware/core1), taken from the folder named
+by the MINIRUST_CORE1 variable. The result contains FiiO content: fine for personal use,
 not to redistribute.
 
 Size, build date and CRC follow stock images, but it is NOT safe to flash on a player yet:
@@ -19,16 +20,14 @@ TABLE, MODULES = 0x208, 2
 elf, out = sys.argv[1:3]
 stock = sys.argv[3] if len(sys.argv) > 3 else None
 PACK_OFFSET = 0x2A0000
-# Décodeurs : les dix d'origine (621 Ko) et notre programme du cœur 1, jusqu'au paquet
-# d'images. Hors de la section firmware déclarée par l'en-tête (0x200 à 0x185BBC), comme avant
-# à 0x200000 ; descendus à 0x190000 le 23/11/2026 pour faire place au décodeur MP3 Helix.
+# Notre programme du cœur 1 (firmware/core1), jusqu'au paquet d'images, hors de la section
+# firmware déclarée par l'en-tête (0x200 à 0x185BBC). Un secteur d'annuaire à la façon de
+# l'origine, qui y rangeait ses décodeurs (retirés depuis), un par numéro.
 CODEC_OFFSET = 0x190000
 CODEC_MAGIC = b'ECOD'
 SECTOR = 512
-# Decoder number, as the stock firmware sends it, and its module in the stock image.
-CODEC_NUMBERS = {0: 'mp3', 1: 'wma', 2: 'aac', 3: 'wav', 4: 'ogg', 6: 'flac', 7: 'alac', 8: 'ape', 9: 'dff', 10: 'dsf'}
-# Notre programme du cœur 1 (firmware/core1), rangé comme un décodeur sous ce numéro, si
-# build.sh l'a produit (dossier dans la variable MINIRUST_CORE1 : code.bin et data.bin).
+# Numéro du programme dans l'annuaire, dossier dans la variable MINIRUST_CORE1 (code.bin et
+# data.bin), produit par build.sh.
 CORE1_NUMBER = 11
 CODEC_AREA_BYTES = PACK_OFFSET - CODEC_OFFSET
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
@@ -44,7 +43,7 @@ REELS_MAGIC = b'EREE'
 REEL_FIRST, REEL_FRAMES, THEMES, IMAGES_PER_THEME, REFERENCE_THEME = 514, 12, 5, 313, 1
 # What opening a drawing zone on the panel costs, counted in pixels.
 ZONE_COST = 20
-def codec_area(stock):
+def codec_area(core1):
     directory = bytearray(SECTOR)
     directory[:4] = CODEC_MAGIC
     blobs = bytearray()
@@ -54,18 +53,11 @@ def codec_area(stock):
         blobs.extend(part)
         blobs.extend(bytes(-len(blobs) % SECTOR))
         return at, len(part)
-    for number, name in CODEC_NUMBERS.items():
-        code_at, code_len = add(f'{stock}/codecs/{name}.code.bin')
-        data_at, data_len = add(f'{stock}/codecs/{name}.data.bin')
-        struct.pack_into('<4I', directory, 16 + 16 * number, code_at, code_len, data_at, data_len)
-    core1 = os.environ.get('MINIRUST_CORE1')
-    if core1:
-        code_at, code_len = add(f'{core1}/code.bin')
-        data_at, data_len = add(f'{core1}/data.bin')
-        struct.pack_into('<4I', directory, 16 + 16 * CORE1_NUMBER, code_at, code_len, data_at, data_len)
-        print(f'programme du cœur 1 : {code_len // 1000} ko de code')
-    print(f'décodeurs: {len(CODEC_NUMBERS)}, {len(blobs) // 1000} ko')
-    assert SECTOR + len(blobs) <= CODEC_AREA_BYTES, 'décodeurs au-delà de leur zone'
+    code_at, code_len = add(f'{core1}/code.bin')
+    data_at, data_len = add(f'{core1}/data.bin')
+    struct.pack_into('<4I', directory, 16 + 16 * CORE1_NUMBER, code_at, code_len, data_at, data_len)
+    print(f'programme du cœur 1 : {code_len // 1000} ko de code, {data_len // 1000} ko de données')
+    assert SECTOR + len(blobs) <= CODEC_AREA_BYTES, 'programme du cœur 1 au-delà de sa zone'
     return bytes(directory + blobs)
 
 
@@ -244,9 +236,11 @@ struct.pack_into('<8I', img, TABLE, code_load, CODE_EXEC, len(code), data_load, 
 struct.pack_into('<8I', img, TABLE + 32, filler_load, 0x0307A000, FILLER, filler_load + FILLER, 0x0301E000, FILLER, 0x0301E000 + FILLER, 0)
 img[first:first + len(code)] = code
 img[first + len(code):first + len(code) + len(data)] = data
-if stock:
+core1 = os.environ.get('MINIRUST_CORE1')
+if core1:
     img = img.ljust(CODEC_OFFSET, b'\0')[:CODEC_OFFSET] if len(img) <= CODEC_OFFSET else sys.exit('code trop gros')
-    img += codec_area(stock)
+    img += codec_area(core1)
+if stock:
     img = img.ljust(PACK_OFFSET, b'\0') + image_pack(stock)
     assert len(img) <= FONT_OFFSET, 'pack images trop gros'
     img = img.ljust(FONT_OFFSET, b'\0') + open(f'{stock}/fonts/font_ui.bin', 'rb').read()

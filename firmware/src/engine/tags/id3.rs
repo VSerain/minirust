@@ -12,7 +12,6 @@ const FLAG_EXTENDED_HEADER: u8 = 0x40;
 const VALUE_BYTES: usize = 256;
 const V1_BYTES: u32 = 128;
 const V1_FIELD: usize = 30;
-const DSF_POINTER_AT: u32 = 20;
 
 const ENCODING_LATIN1: u8 = 0;
 const ENCODING_UTF16_BOM: u8 = 1;
@@ -108,15 +107,4 @@ pub fn read_file(reader: &mut Reader, tags: &mut Tags) {
 /// Lit une version 2 rangée à la position courante, comme dans un bloc WAV.
 pub fn read_here(reader: &mut Reader, tags: &mut Tags) {
     read_v2(reader, tags);
-}
-
-/// Un DSF donne dans son en-tête l'emplacement de ses tags.
-pub fn read_dsf(reader: &mut Reader, tags: &mut Tags) {
-    reader.seek(DSF_POINTER_AT);
-    if let Some(pointer) = reader.le32() {
-        if pointer != 0 {
-            reader.seek(pointer);
-            read_v2(reader, tags);
-        }
-    }
 }

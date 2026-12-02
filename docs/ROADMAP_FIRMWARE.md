@@ -96,8 +96,15 @@ Chaque ligne « fait » a été comparée au firmware d'origine dans l'émulateu
 ## Au-delà de l'origine
 
 Ce qui change après le tag `parite-origine`, volontairement différent du firmware d'origine.
+But en cours : plus aucun contenu du firmware d'origine dans l'image (décodeurs, images,
+polices, textes), pour qu'elle puisse être redistribuée.
 
-Rien encore.
+| Domaine | Changement | État |
+|---|---|---|
+| Formats | MP3, FLAC et WAV seulement, tous par notre programme du cœur 1 (sauf le WAV 16 bits stéréo, lu par le cœur 0). AAC, OGG, WMA, APE, DFF et DSF retirés avec les décodeurs d'origine : leurs fichiers n'apparaissent plus. Tags MP4, ASF, APE et DSF retirés avec eux | fait ; 139 captures identiques à `parite-origine` dans l'émulateur ; WAV 24 bits et mono vérifiés au son. À essayer sur le vrai lecteur : WAV 24 bits et mono, qui passaient par le décodeur d'origine |
+| Images | interface dessinée par le code, un seul thème | à faire |
+| Polices | police libre | à faire |
+| Textes | français et anglais, écrits dans le code | à faire |
 
 ## Performance comparée à l'origine
 

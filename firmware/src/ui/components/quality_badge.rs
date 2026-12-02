@@ -1,4 +1,4 @@
-//! Pastille de qualité : SQ pour le 16 bits sans perte, HR au-delà, DSD pour le DSD.
+//! Pastille de qualité : SQ pour le 16 bits sans perte, HR au-delà.
 use crate::engine::codecs::format::Format;
 use crate::engine::playback::stream::Stream;
 use crate::resources::{Image, Pack};
@@ -13,14 +13,13 @@ const CD_BITS: u32 = 16;
 
 fn badge(stream: &Stream) -> Option<Image> {
     match stream.format() {
-        Format::Dff | Format::Dsf => Some(Image::BadgeDsd),
-        Format::Flac | Format::Wav | Format::Ape if stream.bits() > CD_BITS => Some(Image::BadgeHr),
-        Format::Flac | Format::Wav | Format::Ape => Some(Image::BadgeSq),
-        _ => None,
+        Format::Flac | Format::Wav if stream.bits() > CD_BITS => Some(Image::BadgeHr),
+        Format::Flac | Format::Wav => Some(Image::BadgeSq),
+        Format::Mp3 => None,
     }
 }
 
-/// Badge DSD, HR ou SQ, pour le moteur de rendu. `cover` : disposition avec pochette.
+/// Badge HR ou SQ, pour le moteur de rendu. `cover` : disposition avec pochette.
 pub struct QualityBadge {
     badge: Option<Image>,
     cover: bool,

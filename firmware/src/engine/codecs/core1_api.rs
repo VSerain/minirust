@@ -116,7 +116,7 @@ pub const ENDED: u32 = 2;
 pub const FAILED: u32 = 3;
 pub const OPENED: u32 = 4;
 
-/// Formats, par leur numéro de décodeur d'origine.
+/// Formats : numéros hérités de ceux des décodeurs d'origine.
 pub const FORMAT_MP3: u32 = 0;
 pub const FORMAT_WAV: u32 = 3;
 pub const FORMAT_FLAC: u32 = 6;

@@ -2,8 +2,6 @@
 //! (`core1_api`, `docs/MOTEURS.md` §11) : le cœur 0 remplit le tampon du fichier et envoie les
 //! commandes. Le son, décodé et égalisé, est écrit par le cœur 1 dans l'anneau de sa RAM, que
 //! le DMA de la sortie lit directement (`playback::ring`) : le cœur 0 n'y touche pas.
-//!
-//! Mêmes fonctions que `stock::StockCodec`, pour que `Stream` les traite de la même façon.
 use super::core1_api as api;
 use super::format::Format;
 use super::modules;
@@ -154,7 +152,7 @@ impl OurCodec {
             return None;
         }
         let mut codec = OurCodec { format, file, hertz: 0, bits: 0, duration_ms: 0, seek_to: None, equalizer: None, seeking: None, playing: false };
-        let sequence = send(api::OPEN, &[format.stock_id(), codec.file.size()])?;
+        let sequence = send(api::OPEN, &[format.core1_id(), codec.file.size()])?;
         trace::step("OUVERTURE PAR LE COEUR 1");
         let start = clock::now_ms();
         while !done(sequence) {

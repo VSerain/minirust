@@ -94,6 +94,8 @@ impl Equalizer {
     /// `process` trame par trame, au bit près, mais filtre après filtre sur tout le bloc : les
     /// coefficients et la mémoire d'un filtre restent dans les registres. Appelé échantillon par
     /// échantillon, l'égaliseur prenait ~27 % du cœur 0 à 232 MHz (vrai lecteur, 48 kHz).
+    /// Seul le cœur 1 s'en sert.
+    #[allow(dead_code)]
     pub fn process_frames(&mut self, frames: &[u32], out: &mut [u32]) {
         let mut work = [0i32; BLOCK];
         for (frames, out) in frames.chunks(BLOCK).zip(out.chunks_mut(2 * BLOCK)) {
@@ -128,10 +130,12 @@ impl Equalizer {
 }
 
 /// Trames filtrées d'un coup : 512 octets de pile par voie.
+#[allow(dead_code)]
 const BLOCK: usize = 128;
 
 /// Un filtre en cloche sur tout un bloc, mémoire en registres.
 #[inline(always)]
+#[allow(dead_code)]
 fn filter(section: &Section, history: &mut History, samples: &mut [i32]) {
     let [b0, b1, b2, a1, a2] = *section;
     // Rétroaction en additions : les cinq produits s'accumulent avec la même instruction

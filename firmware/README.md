@@ -41,10 +41,10 @@ decoders/              décodeurs écrits en Rust (FLAC), testés sur PC, pas en
 
 - Une image : modifie le PNG dans `src/stock/images/` et relance `build.sh`.
 - Toutes les images, la police ou les textes : seul `src/resources/` est à changer.
-- Un décodeur : offre les mêmes fonctions que `engine/codecs/stock.rs`.
 
 L'image produite contient des éléments FiiO : garde-la pour ton usage, ne la redistribue pas.
-Sans `src/stock/`, le firmware démarre quand même, en WAV seulement et avec des aplats.
+Sans `src/stock/`, le firmware démarre quand même, avec des aplats. Les décodeurs ne viennent
+plus de l'origine : MP3, FLAC et WAV sont lus par notre programme du cœur 1 (`core1/`).
 
 **Pas encore sûr sur un vrai lecteur** : l'image a la taille, l'en-tête et le CRC d'une vraie
 mise à jour, mais le code n'a jamais tourné sur du matériel. Commencer par `../diag/`, et

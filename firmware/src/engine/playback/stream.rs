@@ -8,9 +8,7 @@ use super::ring;
 use super::sink::Sink;
 use super::wav_source::WavSource;
 use crate::engine::codecs::format::Format;
-use crate::engine::codecs::modules;
 use crate::engine::codecs::ours::OurCodec;
-use crate::engine::codecs::stock::StockCodec;
 use crate::engine::storage::fat::{Entry, Volume};
 use crate::engine::storage::file::File;
 use crate::engine::effects::equalizer::Equalizer;
@@ -25,33 +23,28 @@ const KILO: u32 = 1000;
 const MILLISECONDS: u64 = 1000;
 
 enum Source {
+    /// WAV 16 bits stéréo, lu par le cœur 0.
     Wav(WavSource),
-    Codec(StockCodec),
     /// Notre programme du cœur 1 : il décode et égalise.
     Ours(OurCodec),
 }
 
 impl Source {
     fn open(entry: &Entry, volume: &mut Volume) -> Option<Source> {
-        let mut file = File::new(entry);
-        match Format::detect(entry, &mut file, volume)? {
-            // Formats confiés à notre programme du cœur 1 (`coeur1 wav|mp3|flac on`). Un
-            // fichier qu'il refuse (FLAC à plus de deux voies…) passe par le décodeur d'origine.
-            format if modules::is_ours(format) => OurCodec::open(format, file, volume)
-                .map(Source::Ours)
-                .or_else(|| StockCodec::open(format, File::new(entry), volume).map(Source::Codec)),
-            // Notre lecteur WAV s'arrête au 16 bits stéréo : le reste passe par le décodeur.
-            Format::Wav => WavSource::open(file, volume).map(Source::Wav).or_else(|| {
-                StockCodec::open(Format::Wav, File::new(entry), volume).map(Source::Codec)
-            }),
-            format => StockCodec::open(format, file, volume).map(Source::Codec),
+        let file = File::new(entry);
+        match Format::of(entry)? {
+            // Le lecteur WAV du cœur 0 s'arrête au 16 bits stéréo : le reste (24 bits, mono)
+            // passe par notre programme du cœur 1. La fonction `coeur1_wav` lui confie tout.
+            Format::Wav if !cfg!(feature = "coeur1_wav") => WavSource::open(file, volume)
+                .map(Source::Wav)
+                .or_else(|| OurCodec::open(Format::Wav, File::new(entry), volume).map(Source::Ours)),
+            format => OurCodec::open(format, file, volume).map(Source::Ours),
         }
     }
 
     fn hertz(&self) -> u32 {
         match self {
             Source::Wav(source) => source.hertz(),
-            Source::Codec(source) => source.hertz(),
             Source::Ours(source) => source.hertz(),
         }
     }
@@ -59,7 +52,6 @@ impl Source {
     fn duration_ms(&self) -> u32 {
         match self {
             Source::Wav(source) => source.duration_ms(),
-            Source::Codec(source) => source.duration_ms(),
             Source::Ours(source) => source.duration_ms(),
         }
     }
@@ -67,7 +59,6 @@ impl Source {
     fn pump(&mut self, volume: &mut Volume, sink: &mut Sink) {
         match self {
             Source::Wav(source) => source.pump(volume, sink),
-            Source::Codec(source) => source.pump(volume, sink),
             Source::Ours(source) => source.pump(volume, sink),
         }
     }
@@ -75,7 +66,6 @@ impl Source {
     fn finished(&self) -> bool {
         match self {
             Source::Wav(source) => source.finished(),
-            Source::Codec(source) => source.finished(),
             Source::Ours(source) => source.finished(),
         }
     }
@@ -84,23 +74,20 @@ impl Source {
     fn busy(&self, sink: &Sink) -> bool {
         match self {
             Source::Wav(source) => source.busy(sink),
-            Source::Codec(source) => source.busy(sink),
             Source::Ours(source) => source.busy(sink),
         }
     }
 
-    /// Vrai si la source ne doit pas attendre : voir `StockCodec::needs_core0`.
+    /// Vrai si la source ne doit pas attendre : voir `OurCodec::needs_core0`.
     fn urgent(&self, sink: &Sink) -> bool {
         match self {
             Source::Wav(source) => source.busy(sink),
-            Source::Codec(source) => source.needs_core0(sink),
             Source::Ours(source) => source.needs_core0(sink),
         }
     }
 
     fn stop(&self) {
         match self {
-            Source::Codec(source) => source.stop(),
             Source::Ours(source) => source.stop(),
             Source::Wav(_) => {}
         }
@@ -109,7 +96,6 @@ impl Source {
     fn seek(&mut self, position_ms: u32) {
         match self {
             Source::Wav(source) => source.seek(position_ms),
-            Source::Codec(source) => source.seek(position_ms),
             Source::Ours(source) => source.seek(position_ms),
         }
     }
@@ -190,9 +176,7 @@ impl Stream {
     /// depuis le relevé précédent, coupures depuis le début, trames d'avance dans l'anneau,
     /// pour cent du temps passé à remplir, durée réelle de la fenêtre (ms) et plus long écart
     /// entre deux passages de la boucle principale depuis le début du morceau (ms) : il se lit
-    /// encore au repos, après un défilement qui recouvrait la ligne ; « T L M » : durée moyenne d'un
-    /// décodage (ms), demandes de fichier et leur durée moyenne (ms), puis « D » : décodages
-    /// faits depuis le relevé précédent (J / D = trames rendues par décodage). Si tout va bien, J vaut
+    /// encore au repos, après un défilement qui recouvrait la ligne. Si tout va bien, J vaut
     /// la fréquence d'échantillonnage fois E / 1000.
     fn report(&mut self) {
         let now = clock::now_ms();
@@ -203,11 +187,10 @@ impl Stream {
         let played = feeder::played_frames();
         let busy = self.busy_ms * 100 / elapsed.max(1);
         let (dma, mailbox) = interrupts::counts();
-        let [decodes, decode_ms, reads, read_ms] = crate::engine::codecs::stock::take_timings();
         self.reports += 1;
         let show = trace::status;
         show(
-            "JCA%EG TLMD",
+            "JCA%EG",
             &[
                 played.wrapping_sub(self.report_played),
                 health::underruns(),
@@ -215,10 +198,6 @@ impl Stream {
                 busy,
                 elapsed,
                 self.longest_gap_ms,
-                decode_ms,
-                reads,
-                read_ms,
-                decodes,
             ],
         );
         self.report_dma = dma;
@@ -331,7 +310,6 @@ impl Stream {
     pub fn bits(&self) -> u32 {
         match &self.source {
             Source::Wav(_) => WAV_BITS,
-            Source::Codec(source) => source.bits(),
             Source::Ours(source) => source.bits(),
         }
     }
@@ -339,7 +317,6 @@ impl Stream {
     pub fn format(&self) -> Format {
         match &self.source {
             Source::Wav(_) => Format::Wav,
-            Source::Codec(source) => source.format(),
             Source::Ours(source) => source.format(),
         }
     }
@@ -356,7 +333,6 @@ impl Stream {
     pub fn bitrate(&self) -> u32 {
         match &self.source {
             Source::Wav(source) => source.hertz() * WAV_BITS * WAV_CHANNELS / KILO,
-            Source::Codec(source) => source.bitrate(),
             Source::Ours(source) => source.bitrate(),
         }
     }

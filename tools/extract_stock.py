@@ -8,7 +8,6 @@ It stays out of git: this content belongs to FiiO and must not be redistributed.
 """
 import json, os, re, struct, sys, zlib
 
-LOAD_BASE, TABLE = 0x03050000, 0x208
 IMAGE_MAGIC = b'ROCK26IMAGERES'
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
 # File offset and size of the sections after the code, see docs/HARDWARE_API.md.
@@ -18,7 +17,6 @@ SECTIONS = {
     'tables/charsets.bin': (0x59FE4C, 0x1CA34A),
     'text/menus.bin': (0x76A196, 0x2573A8),
 }
-CODECS = {'mp3': 73, 'wma': 74, 'aac': 75, 'wav': 76, 'ogg': 77, 'flac': 78, 'alac': 79, 'ape': 80, 'dff': 81, 'dsf': 82}
 FONT_UI_STRIDE, FONT_ROWS = 33, 16
 PREVIEW_COLUMNS = 64
 PREVIEW_RANGES = [(0x20, 0x180), (0x3040, 0x3100), (0x4E00, 0x4F00)]
@@ -117,7 +115,6 @@ Pour le recréer : `python3 tools/extract_stock.py HIFIEC40.IMG firmware/src/sto
 | `fonts/font_ui_apercu.png` | aperçu de cette police | à regarder |
 | `fonts/font_small.bin` | petite police, 32 octets par caractère | `src/resources/glyphs.rs` |
 | `text/menus.bin`, `menus.txt` | textes en 21 langues ; le numéro de ligne de `menus.txt` est celui de `Text(n)` | `src/resources/texts.rs` |
-| `codecs/*.bin` | décodeurs du cœur 1 : code et données | `src/engine/codecs/` |
 | `tables/charsets.bin` | tables d'encodage (GBK...) | pas encore utilisées |
 '''
 
@@ -129,18 +126,11 @@ def main():
         os.makedirs(os.path.dirname(f'{out}/{name}'), exist_ok=True)
         with open(f'{out}/{name}', 'wb') as f:
             f.write(data[offset:offset + size])
-    os.makedirs(f'{out}/codecs', exist_ok=True)
-    for name, module in CODECS.items():
-        code_load, _, code_len, data_load, _, data_len, _, _ = struct.unpack_from('<8I', data, TABLE + 32 * module)
-        for part, load, length in (('code', code_load, code_len), ('data', data_load, data_len)):
-            start = 0x200 + load - LOAD_BASE
-            with open(f'{out}/codecs/{name}.{part}.bin', 'wb') as f:
-                f.write(data[start:start + length])
     with open(f'{out}/README.md', 'w', encoding='utf-8') as f:
         f.write(README)
     font_preview(open(f'{out}/fonts/font_ui.bin', 'rb').read(), f'{out}/fonts/font_ui_apercu.png')
     languages = menu_text(open(f'{out}/text/menus.bin', 'rb').read(), f'{out}/text/menus.txt')
-    print(f'{images(data, out)} images, {len(CODECS)} décodeurs, {languages} langues -> {out}')
+    print(f'{images(data, out)} images, {languages} langues -> {out}')
 
 
 main()

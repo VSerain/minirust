@@ -4,7 +4,7 @@ use crate::engine::storage::file::File;
 
 const CURSOR: usize = 0;
 
-/// Source d'octets lue dans l'ordre : un fichier, ou les pages d'un flux OGG.
+/// Source d'octets lue dans l'ordre : un fichier.
 pub trait Bytes {
     /// Remplit `out` si possible, et renvoie le nombre d'octets lus.
     fn read(&mut self, out: &mut [u8]) -> usize;

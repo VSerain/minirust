@@ -75,7 +75,6 @@ pub enum Image {
     /// Pastille de qualité : SQ, HR et DSD.
     BadgeSq,
     BadgeHr,
-    BadgeDsd,
     /// Bobines de l'écran de volume, au repos ou animées.
     VolumeReel(u8),
     /// Chiffres de l'écran de volume.
@@ -203,7 +202,6 @@ impl Image {
             Image::VolumeKeysLegend => 535,
             Image::BadgeSq => 630,
             Image::BadgeHr => 631,
-            Image::BadgeDsd => 632,
             Image::VolumeReel(n) => 527 + n as u32,
             Image::VolumeDigit(n) => 670 + n as u32,
             Image::VolumeLabel => 534,

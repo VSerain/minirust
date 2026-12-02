@@ -229,7 +229,7 @@ fn run(ctx: &mut Context, line: &[u8]) {
     let mut reply = Reply::new();
     match command {
         b"aide" => {
-            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | charge | coeur1 wav|mp3|flac on|off | ecritest");
+            reply.push(b"aide | touche play|menu|retour|plus|moins|marche [ms|long] | etat | vitesse 96|232 | lire ADRESSE [MOTS] | ecrire ADRESSE VALEUR | capture | bt [on|off|scan|reco|tx TRAME] | ecran [garde|normal] | pile | charge | ecritest");
         }
         b"touche" => match first.and_then(key) {
             Some(k) => {
@@ -307,25 +307,6 @@ fn run(ctx: &mut Context, line: &[u8]) {
                 reply.push(b"eg N");
             }
         },
-        // Confie un format à notre programme du cœur 1 (`firmware/core1`) : `coeur1 wav|mp3|flac on|off`.
-        b"coeur1" => {
-            use crate::engine::codecs::{format::Format, modules};
-            let format = match first {
-                Some(b"wav") => Some(Format::Wav),
-                Some(b"mp3") => Some(Format::Mp3),
-                Some(b"flac") => Some(Format::Flac),
-                _ => None,
-            };
-            match format {
-                Some(format) => {
-                    modules::set_ours(format, second == Some(b"on"));
-                    reply.push(b"coeur1 ").push(first.unwrap_or(b"")).push(if modules::is_ours(format) { b" notre programme" } else { b" origine" });
-                }
-                None => {
-                    reply.push(b"coeur1 wav|mp3|flac on|off");
-                }
-            }
-        }
         // Écrit puis relit des motifs dans les secteurs d'essai de nos données (jamais dans les
         // volumes), par 1, 2, 8 et 64 secteurs d'une commande, cœur à 232 MHz comme en session
         // disque. Rend pour chaque taille : erreurs d'écriture, secteurs faux, durée (µs).

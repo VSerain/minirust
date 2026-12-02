@@ -1,12 +1,9 @@
 //! Tags d'un morceau : titre, artiste, album, genre, numéros de piste et de disque.
 //!
-//! Chaque format range ses tags à sa façon : `id3` (MP3, DSF, WAV), `vorbis` (FLAC,
-//! OGG), `mp4` (AAC), `asf` (WMA), `riff` (WAV) et `ape`. Sans titre, le firmware
+//! Chaque format range ses tags à sa façon : `id3` (MP3, WAV), `vorbis` (FLAC) et
+//! `riff` (WAV). Sans titre, le firmware
 //! d'origine affiche le nom du fichier sans son extension : on fait de même.
-mod ape;
-mod asf;
 mod id3;
-mod mp4;
 pub mod reader;
 mod riff;
 mod text;
@@ -55,33 +52,17 @@ impl Tags {
         }
     }
 
-    /// Un numéro rangé en binaire (MP4, WMA), écrit comme s'il était en texte.
-    fn set_number(&mut self, field: Field, value: u32) {
-        let label = self.field(field);
-        *label = Label::EMPTY;
-        let mut digits = [0u16; 10];
-        for c in crate::ui::components::text::number(value, &mut digits) {
-            label.push(*c);
-        }
-    }
-
     /// Lit les tags d'un fichier. Le titre n'est jamais vide.
     pub fn read(entry: &Entry, volume: &mut Volume, format: Format) -> Tags {
         let mut tags = Tags::EMPTY;
         let mut reader = Reader::new(entry, volume);
         // Un fichier vide n'a rien à lire : sur le vrai lecteur, la médiathèque bouclait sans
         // fin sur l'un d'eux. Le titre vient alors du nom.
-        let format = if entry.size == 0 { Format::Dff } else { format };
         match format {
+            _ if entry.size == 0 => {}
             Format::Mp3 => id3::read_file(&mut reader, &mut tags),
             Format::Flac => vorbis::read_flac(&mut reader, &mut tags),
-            Format::Ogg => vorbis::read_ogg(&mut reader, &mut tags),
-            Format::Aac => mp4::read(&mut reader, &mut tags),
-            Format::Wma => asf::read(&mut reader, &mut tags),
             Format::Wav => riff::read(&mut reader, &mut tags),
-            Format::Ape => ape::read(&mut reader, &mut tags),
-            Format::Dsf => id3::read_dsf(&mut reader, &mut tags),
-            Format::Dff => {}
         }
         if tags.title.is_empty() {
             tags.title = name_without_extension(entry);
