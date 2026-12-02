@@ -41,7 +41,8 @@ fonts/                 polices libres, au format du firmware (voir son README)
 ## Remplacer ce qui vient de l'origine
 
 - Une image : modifie le PNG dans `src/stock/images/` et relance `build.sh`.
-- Toutes les images ou les textes : seul `src/resources/` est à changer.
+- Toutes les images : seul `src/resources/` est à changer.
+- Les textes, français et anglais : `src/resources/texts.rs`.
 - Les polices : `fonts/`, refaites par `../tools/make_fonts.py` (voir `fonts/README.md`).
 
 L'image produite contient des éléments FiiO : garde-la pour ton usage, ne la redistribue pas.

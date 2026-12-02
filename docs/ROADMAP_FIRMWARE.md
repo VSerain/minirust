@@ -104,7 +104,7 @@ polices, textes), pour qu'elle puisse être redistribuée.
 | Formats | MP3, FLAC et WAV seulement, tous par notre programme du cœur 1 (sauf le WAV 16 bits stéréo, lu par le cœur 0). AAC, OGG, WMA, APE, DFF et DSF retirés avec les décodeurs d'origine : leurs fichiers n'apparaissent plus. Tags MP4, ASF, APE et DSF retirés avec eux | fait ; 139 captures identiques à `parite-origine` dans l'émulateur ; WAV 24 bits et mono vérifiés au son. À essayer sur le vrai lecteur : WAV 24 bits et mono, qui passaient par le décodeur d'origine |
 | Images | interface dessinée par le code, un seul thème | à faire |
 | Polices | Fusion Pixel Font 12 px (interface, secours GNU Unifont) et 10 px (petite police, secours 8 px), licence OFL, dans `firmware/fonts/`. Chinois et japonais couverts. Un peu plus étroites : les libellés coupés en montrent davantage | fait ; tous les écrans revus dans l'émulateur |
-| Textes | français et anglais, écrits dans le code | à faire |
+| Textes | français et anglais, écrits dans `src/resources/texts.rs` avec nos mots ; les 19 autres langues retirées. Un réglage enregistré en anglais le reste, toute autre langue passe en français. Écran « Formats audio » limité à FLAC, WAV et MP3 | fait ; menus revus dans l'émulateur |
 
 ## Performance comparée à l'origine
 

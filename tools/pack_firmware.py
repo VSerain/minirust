@@ -6,8 +6,8 @@ Without STOCK_DIR, the image holds only the code (diag/ uses this), still padded
 
 With STOCK_DIR, also writes MINIRUST.IMG next to OUT.IMG: the same image for the 512 MB model.
 
-STOCK_DIR is what extract_stock.py produced: images and texts are built from those files.
-Fonts come from firmware/fonts (see its README). Audio is decoded by our core 1 program (firmware/core1), taken from the folder named
+STOCK_DIR is what extract_stock.py produced: the images are built from those files.
+Fonts come from firmware/fonts (see its README); texts are in the firmware code. Audio is decoded by our core 1 program (firmware/core1), taken from the folder named
 by the MINIRUST_CORE1 variable. The result contains FiiO content: fine for personal use,
 not to redistribute.
 
@@ -32,7 +32,6 @@ CORE1_NUMBER = 11
 CODEC_AREA_BYTES = PACK_OFFSET - CODEC_OFFSET
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
 FONT_OFFSET = 0x1880000
-TEXT_OFFSET = 0x1AA0000
 SMALL_FONT_OFFSET = 0x1D00000
 REELS_OFFSET = 0x1F10000
 # An update image is exactly this long, then a CRC. Stock images verify with this polynomial.
@@ -238,7 +237,8 @@ img[first:first + len(code)] = code
 img[first + len(code):first + len(code) + len(data)] = data
 # Zones après le code, chacune à son adresse fixe, dans l'ordre : chacune doit finir avant la
 # suivante. Le firmware (MINIRUST_CORE1 donné) a notre programme du cœur 1 et nos polices ;
-# STOCK_DIR ajoute ce qui vient encore de l'origine : images, textes, bobines.
+# STOCK_DIR ajoute ce qui vient encore de l'origine : images et bobines. L'ancienne zone des
+# textes (0x1AA0000) reste vide.
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'firmware', 'fonts')
 core1 = os.environ.get('MINIRUST_CORE1')
 zones = []
@@ -248,8 +248,6 @@ if stock:
     zones += [(PACK_OFFSET, 'pack images', image_pack(stock))]
 if core1:
     zones += [(FONT_OFFSET, 'police', gzip.open(os.path.join(FONTS, 'ui.bin.gz')).read())]
-if stock:
-    zones += [(TEXT_OFFSET, 'textes', open(f'{stock}/text/menus.bin', 'rb').read())]
 if core1:
     zones += [(SMALL_FONT_OFFSET, 'petite police', gzip.open(os.path.join(FONTS, 'small.bin.gz')).read())]
 if stock:

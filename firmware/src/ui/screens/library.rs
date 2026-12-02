@@ -53,7 +53,6 @@ const BLACK: u16 = 0;
 /// Temps d'affichage du message quand une rubrique est vide : 2 s, mesuré sur l'origine.
 const NO_MUSIC_MS: u32 = 2000;
 /// Le firmware d'origine n'a ce texte qu'en chinois.
-const PLAY_ALL: &[u8] = b"Tout lire";
 const SHUFFLE: Text = Text(242);
 /// Lignes avant les albums d'un artiste ou d'un genre : « Aléatoire », « Tout lire ».
 const ALBUMS_FIRST: usize = 2;
@@ -179,7 +178,7 @@ impl Rows {
             }
             Rows::Albums(order, group) => {
                 if index == 1 {
-                    return Line { label: Label::ascii(PLAY_ALL), folder: true, ..Line::EMPTY };
+                    return Line { label: ctx.text(Text::PLAY_ALL), folder: true, ..Line::EMPTY };
                 }
                 let mut name = Label::EMPTY;
                 albums_in(*order, group, |at, _, album| {

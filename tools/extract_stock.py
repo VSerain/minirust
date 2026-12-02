@@ -10,14 +10,6 @@ import json, os, re, struct, sys, zlib
 
 IMAGE_MAGIC = b'ROCK26IMAGERES'
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
-# File offset and size of the sections after the code, see docs/HARDWARE_API.md.
-SECTIONS = {
-    'tables/charsets.bin': (0x59FE4C, 0x1CA34A),
-    'text/menus.bin': (0x76A196, 0x2573A8),
-}
-LANGUAGE_TABLE = 2
-TEXT_FIRST = 0x3A
-TEXT_STRIDE = 0x102
 
 
 def png(path, width, height, rgb):
@@ -62,21 +54,6 @@ def images(data, out):
     return count
 
 
-def menu_text(menus, out):
-    languages = struct.unpack_from('<H', menus, 0)[0]
-    starts = struct.unpack_from(f'<{languages}I', menus, LANGUAGE_TABLE)
-    with open(out, 'w', encoding='utf-8') as f:
-        for number, start in enumerate(starts):
-            end = starts[number + 1] if number + 1 < languages else len(menus)
-            f.write(f'## langue {number}\n')
-            for at in range(start + TEXT_FIRST, end - TEXT_STRIDE, TEXT_STRIDE):
-                raw = menus[at:at + TEXT_STRIDE]
-                text = raw.decode('utf-16-le', 'replace').split('\0')[0]
-                if text:
-                    f.write(f'{(at - start - TEXT_FIRST) // TEXT_STRIDE}\t{text}\n')
-    return languages
-
-
 README = '''# Contenu repris du firmware d'origine
 
 Tout ce qui vient de `HIFIEC40.IMG` est ici, sous forme de fichiers. `firmware/build.sh`
@@ -88,22 +65,15 @@ Pour le recréer : `python3 tools/extract_stock.py HIFIEC40.IMG firmware/src/sto
 | Dossier | Contenu | Utilisé par |
 |---|---|---|
 | `images/` | 1632 images PNG, `index.json` garde leur ordre | `src/resources/rock.rs`, `ids.rs` |
-| `text/menus.bin`, `menus.txt` | textes en 21 langues ; le numéro de ligne de `menus.txt` est celui de `Text(n)` | `src/resources/texts.rs` |
-| `tables/charsets.bin` | tables d'encodage (GBK...) | pas encore utilisées |
 '''
 
 
 def main():
     stock, out = sys.argv[1:3]
     data = open(stock, 'rb').read()
-    for name, (offset, size) in SECTIONS.items():
-        os.makedirs(os.path.dirname(f'{out}/{name}'), exist_ok=True)
-        with open(f'{out}/{name}', 'wb') as f:
-            f.write(data[offset:offset + size])
     with open(f'{out}/README.md', 'w', encoding='utf-8') as f:
         f.write(README)
-    languages = menu_text(open(f'{out}/text/menus.bin', 'rb').read(), f'{out}/text/menus.txt')
-    print(f'{images(data, out)} images, {languages} langues -> {out}')
+    print(f'{images(data, out)} images -> {out}')
 
 
 main()

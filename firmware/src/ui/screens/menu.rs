@@ -32,7 +32,6 @@ const LABEL_OFFSET: u16 = 15;
 const SUBMENU_OFFSET: u16 = 16;
 const SUBMENU_ICON_X: u16 = 2;
 const SUBMENU_ICON_TOP: u16 = 4;
-const LANGUAGE_FIRST: u16 = 350;
 const LEFT_LABEL_WIDTH: u16 = 103;
 const RIGHT_LABEL_WIDTH: u16 = 148;
 const LEGEND_X: u16 = 138;
@@ -41,14 +40,11 @@ const GIGABYTE: u64 = 1 << 30;
 const BLUETOOTH_ON: usize = 0;
 const RESET_QUESTION: Text = Text(64);
 const FIRMWARE_VERSION: &[u8] = b"Rust 0.1";
-/// Texte de l'écran « formats » du firmware d'origine.
-const FORMATS: [&[u8]; 6] = [
-    b"DSD64,DSD128,DSD256",
-    b"WAV:24bit/192kHz",
-    b"FLAC:24bit/192kHz",
-    b"APE: 24bit/192kHz",
-    b"MP3/OGG/M4A/WMA",
-    b"NO support SACD and DTS",
+/// Texte de l'écran « formats » : ce que décode notre programme du cœur 1.
+const FORMATS: [&[u8]; 3] = [
+    b"FLAC: 24bit/192kHz",
+    b"WAV: 24bit/192kHz",
+    b"MP3: 320kbps",
 ];
 /// Après une remise à zéro, le lecteur redemande sa langue.
 const LANGUAGE_AFTER_RESET: Item = Item { label: Text(349), icon: Image::IconLanguage, entry: Entry::Language };
@@ -91,9 +87,6 @@ pub struct Item {
     pub entry: Entry,
 }
 
-fn language_label(index: usize) -> Label {
-    texts::load(Text(LANGUAGE_FIRST + index as u16), index as u8)
-}
 
 /// Écrit une taille en gigaoctets, avec deux décimales.
 fn push_gigabytes(label: &mut Label, sectors: u32) {
@@ -178,7 +171,7 @@ impl Right {
             Entry::Language => {
                 let selected = ctx.settings.language as usize;
                 let mut page = PageLabels::new();
-                page.load(cursor.unwrap_or(selected), texts::LANGUAGES as usize, language_label);
+                page.load(cursor.unwrap_or(selected), texts::LANGUAGES as usize, texts::language_name);
                 Right::Options { count: texts::LANGUAGES as usize, selected, cursor, page, legend: None }
             }
             Entry::Submenu(items) => {

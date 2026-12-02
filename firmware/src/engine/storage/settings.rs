@@ -195,7 +195,7 @@ impl Settings {
             return Settings {
                 volume: s[4].min(MAX_VOLUME),
                 balance: (s[5] as i8).clamp(-MAX_BALANCE, MAX_BALANCE),
-                language: s[7].min(texts::LANGUAGES - 1),
+                language: texts::language_from_saved(s[7]),
                 last_track,
                 clock_seconds: match u32::from_le_bytes([s[CLOCK_AT], s[CLOCK_AT + 1], s[CLOCK_AT + 2], s[CLOCK_AT + 3]]) {
                     0 => DEFAULT_SECONDS,

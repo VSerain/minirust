@@ -46,7 +46,7 @@ Les chemins `crates/…` et les outils de test (`tools/parcours.py`, `tools/perf
 ## Construire
 
 ```sh
-cp CHEMIN/VERS/HIFIEC40.IMG .   # une fois : ses images et textes sont extraits
+cp CHEMIN/VERS/HIFIEC40.IMG .   # une fois : ses images sont extraites
 ./firmware/build.sh
 ```
 
@@ -69,11 +69,11 @@ dans `docs/ROADMAP_FIRMWARE.md`.
 
 ### Ce qui vient du firmware d'origine
 
-Les images et les textes sont encore extraits de **ta** copie du firmware officiel
+Les images sont encore extraites de **ta** copie du firmware officiel
 (`tools/extract_stock.py`, dans `firmware/src/stock/`, ignoré par git). Les images `.IMG`
 produites les contiennent donc : **garde-les pour ton usage, ne les redistribue pas**. Les
-décodeurs et les polices ne viennent plus de l'origine : les polices sont libres
-(`firmware/fonts/`, licence OFL).
+décodeurs, les polices et les textes ne viennent plus de l'origine : les polices sont libres
+(`firmware/fonts/`, licence OFL), les textes, en français et en anglais, sont dans le code.
 
 ## Essayer sur un vrai lecteur
 

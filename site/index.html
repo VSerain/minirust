@@ -58,7 +58,7 @@
         {
           "@type": "Question",
           "name": "Can I download a ready-made firmware image?",
-          "acceptedAnswer": { "@type": "Answer", "text": "No. The firmware reuses images, font, texts and some decoders from the official update, so you build it yourself from your own copy of the official firmware. Built images must not be redistributed." }
+          "acceptedAnswer": { "@type": "Answer", "text": "No. The firmware still reuses the images of the official update, so you build it yourself from your own copy of the official firmware. Built images must not be redistributed." }
         },
         {
           "@type": "Question",
@@ -164,7 +164,7 @@
         <div class="feature"><h3>Playback screen</h3><p>Cover art, synced lyrics, format and bit-rate, resume where you left off.</p></div>
         <div class="feature"><h3>Sound</h3><p>Equalizer presets and a custom EQ, filters, gain, left/right balance.</p></div>
         <div class="feature"><h3>Bluetooth &amp; USB</h3><p>Bluetooth headsets, USB mass storage to copy music, with a transfer counter on screen.</p></div>
-        <div class="feature"><h3>21 languages</h3><p>The menus, themes and clock of the original, in every language it ships.</p></div>
+        <div class="feature"><h3>French and English</h3><p>Menus written for this firmware, with free pixel fonts that also show Chinese and Japanese titles.</p></div>
       </div>
       <h3 style="margin-top:2.4rem">Status</h3>
       <ul class="status">
@@ -192,7 +192,7 @@ cd minirust-emu &amp;&amp; ./serve.sh   # then open http://127.0.0.1:8123</code>
         <div class="step">
           <div>
             <h3>Build the firmware</h3>
-            <p>Its images, font and texts are extracted from your copy of the official update.</p>
+            <p>Its images are extracted from your copy of the official update.</p>
 <pre><code>git clone https://github.com/VSerain/minirust
 cd minirust
 cp PATH/TO/HIFIEC40.IMG .
@@ -218,7 +218,7 @@ cp PATH/TO/HIFIEC40.IMG .
     <div class="wrap">
       <h2>FAQ</h2>
       <details><summary>Is minirust an official Snowsky or FiiO firmware?</summary><p>No. It is an independent, unofficial project, neither affiliated with nor endorsed by FiiO or Snowsky.</p></details>
-      <details><summary>Can I download a ready-made firmware image?</summary><p>No. The firmware reuses images, font, texts and some decoders from the official update, so you build it yourself from your own copy. Built images must not be redistributed.</p></details>
+      <details><summary>Can I download a ready-made firmware image?</summary><p>No. The firmware still reuses the images of the official update, so you build it yourself from your own copy. Built images must not be redistributed.</p></details>
       <details><summary>Can I go back to the stock firmware?</summary><p>Yes: flash the official image for your model with the same MaskRom script.</p></details>
       <details><summary>Is it Rockbox?</summary><p>No. minirust is a new firmware written from scratch in Rust for the Echo Mini's Rockchip RKnano chip. It is not based on Rockbox.</p></details>
       <details><summary>Can I write my own firmware?</summary><p>Yes, that is what the SDK and <code>HARDWARE_API.md</code> are for, and the emulator lets you test it safely first.</p></details>
