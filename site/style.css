@@ -100,7 +100,7 @@ h1 { font-size: clamp(2rem, 4.2vw, 3.1rem); line-height: 1.12; margin: 0 0 1.1re
 .btn.primary:hover { filter: brightness(1.08); }
 .btn svg { width: 18px; height: 18px; }
 .hero figure { margin: 0; }
-.hero figure svg { width: 100%; height: auto; max-width: 420px; display: block; margin: 0 auto; }
+.hero figure img { width: 100%; height: auto; max-width: 420px; display: block; margin: 0 auto; }
 
 /* Sections */
 section { padding: 3.5rem 0; border-top: 1px solid var(--line); }
@@ -169,7 +169,7 @@ footer p { margin: 0.3rem 0; }
 @media (max-width: 860px) {
   .hero .wrap { grid-template-columns: 1fr; }
   .hero figure { order: -1; }
-  .hero figure svg { max-width: 190px; }
+  .hero figure img { max-width: 220px; }
   .cards, .features { grid-template-columns: 1fr; }
   .top nav a:not(.lang) { display: none; }
 }
