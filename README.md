@@ -72,7 +72,9 @@ dans `docs/ROADMAP_FIRMWARE.md`.
 
 Les images `.IMG` produites ne contiennent que ce dépôt : notre code, nos dessins, nos
 textes en français et en anglais, et des polices libres (`firmware/fonts/`, licence OFL).
-Elles peuvent être partagées. Le tag `parite-origine`, lui, se construit encore à partir de
+Elles peuvent être partagées : des images prêtes sont publiées dans les
+[Releases](https://github.com/VSerain/minirust/releases), préparées par `tools/release.sh`.
+Les précautions ci-dessous valent pour elles aussi. Le tag `parite-origine`, lui, se construit encore à partir de
 ta copie du firmware officiel, et ses images ne se redistribuent pas.
 
 ## Essayer sur un vrai lecteur
@@ -91,4 +93,6 @@ Le code de ce dépôt est sous licence **MIT OR Apache-2.0**, au choix
 (`LICENSE-MIT`, `LICENSE-APACHE`).
 
 Exception : `firmware/core1/helix/` est le décodeur MP3 Helix de RealNetworks, sous ses
-propres licences (RPSL, RCSL ; voir les fichiers de ce dossier).
+propres licences (RPSL, RCSL ; voir les fichiers de ce dossier). Les polices sont sous
+licence OFL. Ce que contient une image construite, et les mentions qui l'accompagnent :
+`NOTICE.md`.

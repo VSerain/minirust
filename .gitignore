@@ -16,3 +16,6 @@ firmware/etapes/
 
 # Programme du cœur 1 compilé
 firmware/core1/out/
+
+# Versions préparées par tools/release.sh
+dist/

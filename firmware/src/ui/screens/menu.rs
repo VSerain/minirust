@@ -39,7 +39,7 @@ const SECTOR_BYTES: u64 = 512;
 const GIGABYTE: u64 = 1 << 30;
 const BLUETOOTH_ON: usize = 0;
 const RESET_QUESTION: Text = Text(64);
-const FIRMWARE_VERSION: &[u8] = b"Rust 0.1";
+const FIRMWARE_VERSION: &[u8] = concat!("Version ", env!("CARGO_PKG_VERSION")).as_bytes();
 /// Texte de l'écran « formats » : ce que décode notre programme du cœur 1.
 const FORMATS: [&[u8]; 3] = [
     b"FLAC: 24bit/192kHz",
@@ -105,7 +105,7 @@ fn push_gigabytes(label: &mut Label, sectors: u32) {
 /// Lignes de l'écran « informations » : produit, version, place, santé de la lecture.
 fn info_lines(ctx: &mut Context) -> [Label; VISIBLE_ROWS] {
     let mut lines = [Label::EMPTY; VISIBLE_ROWS];
-    lines[0] = Label::ascii(b"Echo Mini Rust");
+    lines[0] = Label::ascii(b"minirust");
     lines[1] = Label::ascii(FIRMWARE_VERSION);
     if let Some(volume) = ctx.drives.volume(Drive::Internal) {
         if let Some(free) = volume.free_sectors() {
@@ -330,7 +330,8 @@ impl MenuScreen {
             Entry::BluetoothPaired => bluetooth::paired(ctx),
             Entry::Clock => clock::run(ctx),
             Entry::SetTime => time_setting::run(ctx),
-            Entry::Info | Entry::Formats => {}
+            Entry::Info => super::about::run(ctx, ctx.text(item.label)),
+            Entry::Formats => {}
             #[cfg(feature = "etapes")]
             Entry::Debug => crate::ui::debug_overlay::toggle(),
             Entry::Reset => {

@@ -73,7 +73,9 @@ rather than file names, `.m3u` playlists in the library. The full list is in
 ### Nothing comes from the stock firmware
 
 The `.IMG` files you build contain only this repository: our code, our drawings, our texts
-in French and English, and free fonts (`firmware/fonts/`, OFL license). They can be shared.
+in French and English, and free fonts (`firmware/fonts/`, OFL license). They can be shared: ready-made images
+are published in the [Releases](https://github.com/VSerain/minirust/releases), prepared by
+`tools/release.sh`. The precautions below apply to them too.
 The `parite-origine` tag, however, still builds from your copy of the official firmware,
 and its images must not be redistributed.
 
@@ -92,4 +94,5 @@ The code in this repository is licensed under **MIT OR Apache-2.0**, at your opt
 (`LICENSE-MIT`, `LICENSE-APACHE`).
 
 Exception: `firmware/core1/helix/` is RealNetworks' Helix MP3 decoder, under its own
-licenses (RPSL, RCSL; see the files in that folder).
+licenses (RPSL, RCSL; see the files in that folder). The fonts are under the OFL. What a
+built image contains, and the notices that come with it: `NOTICE.md`.
