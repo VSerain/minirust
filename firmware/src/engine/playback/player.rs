@@ -94,6 +94,14 @@ pub enum Command {
 /// Commandes en attente au plus : un écran en envoie une ou deux par geste.
 const MAX_COMMANDS: usize = 4;
 
+/// Recherche d'un morceau lisible : sens, essais restants, fichier déjà passé.
+#[derive(Clone, Copy)]
+struct Search {
+    backward: bool,
+    left: usize,
+    skipped: bool,
+}
+
 pub struct Player {
     stream: Option<Stream>,
     commands: [Option<Command>; MAX_COMMANDS],
@@ -103,6 +111,8 @@ pub struct Player {
     held: bool,
     /// Le dernier lancement a passé un fichier illisible.
     unreadable: bool,
+    /// Recherche en cours d'un morceau lisible, un essai par passage (`tick`).
+    search: Option<Search>,
     count: usize,
     index: usize,
     /// D'où vient la file.
@@ -136,6 +146,7 @@ impl Player {
             paused: false,
             held: false,
             unreadable: false,
+            search: None,
             count: 0,
             index: 0,
             origin: Origin::Folder,
@@ -155,14 +166,14 @@ impl Player {
         self.stream.as_ref()
     }
 
-    /// Vrai si un morceau est ouvert, même en pause.
+    /// Vrai si un morceau est ouvert, même en pause, ou en passe de l'être.
     pub fn is_active(&self) -> bool {
-        self.stream.is_some()
+        self.stream.is_some() || self.search.is_some()
     }
 
     /// Vrai s'il y a du travail à faire tout de suite : ne pas dormir.
     pub fn is_busy(&self) -> bool {
-        self.cover.is_some() || self.stream.as_ref().map_or(false, |stream| stream.busy())
+        self.cover.is_some() || self.search.is_some() || self.stream.as_ref().map_or(false, |stream| stream.busy())
     }
 
     pub fn is_paused(&self) -> bool {
@@ -285,32 +296,49 @@ impl Player {
     /// Démarre le morceau `index`. Un fichier illisible est passé dans le sens où l'on va,
     /// `backward` en remontant la file, comme sur le firmware d'origine. Si aucun ne
     /// convient, la lecture s'arrête.
+    ///
+    /// Un seul fichier est essayé par passage : ouvrir un fichier coûte des dizaines de ms
+    /// (le programme du cœur 1 est recopié), et une longue suite de fichiers illisibles
+    /// figeait l'écran et les touches.
     fn start(&mut self, drives: &mut Drives, settings: &mut Settings, backward: bool) {
         self.close();
         self.paused = false;
         self.unreadable = false;
         set_speed(true);
-        for _ in 0..self.count {
-            let track = queued(self.index);
-            let opened = drives.volume(track.drive).map_or(false, |volume| self.open(volume, settings));
-            if opened {
-                self.serial = self.serial.wrapping_add(1);
-                events::post(Notice::TrackChanged);
-                settings.last_track = Some(LastTrack {
-                    drive: track.drive,
-                    folder: track.folder,
-                    offset: track.offset,
-                    position_ms: 0,
-                    origin: self.origin,
-                    rank: self.index as u16,
-                });
-                settings.save();
-                return;
-            }
-            self.unreadable = true;
-            self.index = if backward { (self.index + self.count - 1) % self.count } else { (self.index + 1) % self.count };
+        self.search = Some(Search { backward, left: self.count, skipped: false });
+        self.search_step(drives, settings);
+    }
+
+    /// Essaie le morceau `index` ; s'il est illisible, passe au suivant pour le prochain
+    /// passage. « Format non pris en charge » n'est annoncé qu'une fois, à la fin.
+    fn search_step(&mut self, drives: &mut Drives, settings: &mut Settings) {
+        let Some(search) = self.search else { return };
+        if search.left == 0 {
+            self.search = None;
+            self.unreadable = search.skipped;
+            set_speed(false);
+            return;
         }
-        set_speed(false);
+        let track = queued(self.index);
+        let opened = drives.volume(track.drive).map_or(false, |volume| self.open(volume, settings));
+        if !opened {
+            self.index = if search.backward { (self.index + self.count - 1) % self.count } else { (self.index + 1) % self.count };
+            self.search = Some(Search { left: search.left - 1, skipped: true, ..search });
+            return;
+        }
+        self.search = None;
+        self.unreadable = search.skipped;
+        self.serial = self.serial.wrapping_add(1);
+        events::post(Notice::TrackChanged);
+        settings.last_track = Some(LastTrack {
+            drive: track.drive,
+            folder: track.folder,
+            offset: track.offset,
+            position_ms: 0,
+            origin: self.origin,
+            rank: self.index as u16,
+        });
+        settings.save();
     }
 
     fn close(&mut self) {
@@ -435,6 +463,7 @@ impl Player {
     /// Arrête tout.
     pub fn stop(&mut self) {
         self.close();
+        self.search = None;
         self.serial = self.serial.wrapping_add(1);
         events::post(Notice::Stopped);
         set_speed(false);
@@ -449,6 +478,9 @@ impl Player {
             }
         }
         self.commands_len = 0;
+        if self.search.is_some() {
+            return self.search_step(drives, settings);
+        }
         self.advance(drives, settings);
     }
 
