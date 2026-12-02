@@ -36,7 +36,9 @@ jobs:
           repository: VSerain/minirust-emu
           path: emu
 
-      - uses: dtolnay/rust-toolchain@stable
+      # La version qui construit l'émulateur en local : le WebAssembly produit change d'une
+      # version de Rust à l'autre (fonctions activées par défaut pour cette cible).
+      - uses: dtolnay/rust-toolchain@1.75.0
         with:
           targets: wasm32-unknown-unknown
 
