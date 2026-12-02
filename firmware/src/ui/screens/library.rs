@@ -4,6 +4,10 @@
 //! dès qu'elle est sous le curseur. Lecture y entre, et chaque niveau s'ouvre de la même
 //! façon : artistes, puis « tout jouer » et ses albums, puis les morceaux.
 //!
+//! Chaque liste de morceaux, et la page d'un artiste ou d'un genre, commence par
+//! « Aléatoire », comme les listes `.m3u` : elle joue tout dans le désordre. Pas sur
+//! l'origine. Choix voulu.
+//!
 //! Portée sur le moteur de rendu : les niveaux ouverts forment une pile dans un seul écran,
 //! et les lignes de la page affichée sont lues d'avance.
 use super::playlist;
@@ -30,6 +34,9 @@ const LABEL_LEFT: u16 = 15;
 const LABEL_LEFT_WIDTH: u16 = 103;
 const ICON_RIGHT: u16 = 6;
 const ICON_RIGHT_TOP: u16 = 5;
+/// L'icône « aléatoire » de l'écran de lecture (16 × 14) à la place de la note (14 × 16).
+pub const SHUFFLE_ICON_RIGHT: u16 = 5;
+pub const SHUFFLE_ICON_TOP: u16 = 6;
 const LABEL_RIGHT: u16 = 14;
 const LABEL_RIGHT_WIDTH: u16 = 150;
 const UNKNOWN: Text = Text(24);
@@ -47,6 +54,11 @@ const BLACK: u16 = 0;
 const NO_MUSIC_MS: u32 = 2000;
 /// Le firmware d'origine n'a ce texte qu'en chinois.
 const PLAY_ALL: &[u8] = b"Tout lire";
+const SHUFFLE: Text = Text(242);
+/// Lignes avant les albums d'un artiste ou d'un genre : « Aléatoire », « Tout lire ».
+const ALBUMS_FIRST: usize = 2;
+/// Lignes avant les morceaux : « Aléatoire ».
+const TRACKS_FIRST: usize = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -75,21 +87,22 @@ const SECTIONS: [(Section, Text, Image); 8] = [
 /// Ce que montre le panneau droit.
 #[derive(Clone, Copy)]
 enum Rows {
-    /// Une tranche d'un classement.
+    /// « Aléatoire », puis une tranche d'un classement.
     Tracks(Order, usize, usize),
     Groups(Order),
-    /// « Tout jouer », puis les albums d'un artiste ou d'un genre.
+    /// « Aléatoire », « Tout jouer », puis les albums d'un artiste ou d'un genre.
     Albums(Order, Group),
     /// Les listes `.m3u` relevées par la mise à jour.
     Playlists,
     Empty,
 }
 
-/// Une ligne : son texte, et son icône de dossier, de liste ou de morceau.
+/// Une ligne : son texte, et son icône de dossier, de liste, de morceau ou d'aléatoire.
 struct Line {
     label: Label,
     folder: bool,
     playlist: bool,
+    shuffle: bool,
 }
 
 /// Nombre d'albums dans une tranche : le classement les range côte à côte.
@@ -116,10 +129,12 @@ fn albums_in(order: Order, group: &Group, mut found: impl FnMut(usize, usize, &L
 impl Rows {
     fn len(&self, header: &Header) -> usize {
         match self {
-            Rows::Tracks(_, _, count) => *count,
+            // Vide sans morceau : « Aucune musique », pas une ligne « Aléatoire » seule.
+            Rows::Tracks(_, _, 0) => 0,
+            Rows::Tracks(_, _, count) => TRACKS_FIRST + *count,
             Rows::Groups(order) => header.groups(*order),
             Rows::Albums(order, group) => {
-                let mut count = 1;
+                let mut count = ALBUMS_FIRST;
                 albums_in(*order, group, |_, _, _| {
                     count += 1;
                     true
@@ -150,31 +165,34 @@ impl Rows {
     }
 
     fn line(&self, ctx: &mut Context, index: usize) -> Line {
+        if index == 0 && matches!(self, Rows::Tracks(..) | Rows::Albums(..)) {
+            return Line { label: ctx.text(SHUFFLE), shuffle: true, ..Line::EMPTY };
+        }
         match self {
             Rows::Tracks(order, first, _) => {
-                let track = database::track_at(*order, first + index).and_then(Track::read);
-                Line { label: track.map_or(Label::EMPTY, |t| t.name), folder: false, playlist: false }
+                let track = database::track_at(*order, first + index - TRACKS_FIRST).and_then(Track::read);
+                Line { label: track.map_or(Label::EMPTY, |t| t.name), ..Line::EMPTY }
             }
             Rows::Groups(order) => {
                 let name = Group::read(*order, index).map_or(Label::EMPTY, |g| g.name);
-                Line { label: if name.is_empty() { ctx.text(UNKNOWN) } else { name }, folder: true, playlist: false }
+                Line { label: if name.is_empty() { ctx.text(UNKNOWN) } else { name }, folder: true, ..Line::EMPTY }
             }
             Rows::Albums(order, group) => {
-                if index == 0 {
-                    return Line { label: Label::ascii(PLAY_ALL), folder: true, playlist: false };
+                if index == 1 {
+                    return Line { label: Label::ascii(PLAY_ALL), folder: true, ..Line::EMPTY };
                 }
                 let mut name = Label::EMPTY;
                 albums_in(*order, group, |at, _, album| {
-                    if at + 1 == index {
+                    if at + ALBUMS_FIRST == index {
                         name = *album;
                         return false;
                     }
                     true
                 });
-                Line { label: if name.is_empty() { ctx.text(UNKNOWN) } else { name }, folder: true, playlist: false }
+                Line { label: if name.is_empty() { ctx.text(UNKNOWN) } else { name }, folder: true, ..Line::EMPTY }
             }
-            Rows::Playlists => Line { label: Playlist::read(index).map_or(Label::EMPTY, |p| p.name), folder: false, playlist: true },
-            Rows::Empty => Line { label: Label::EMPTY, folder: false, playlist: false },
+            Rows::Playlists => Line { label: Playlist::read(index).map_or(Label::EMPTY, |p| p.name), playlist: true, ..Line::EMPTY },
+            Rows::Empty => Line::EMPTY,
         }
     }
 }
@@ -190,19 +208,23 @@ fn section_rows(section: Section, header: &Header) -> Rows {
     }
 }
 
-fn start_tracks(ctx: &mut Context, order: Order, first: usize, count: usize, index: usize) {
+/// Lance la tranche au morceau `index`, ou dans le désordre (`None`).
+fn start_tracks(ctx: &mut Context, order: Order, first: usize, count: usize, index: Option<usize>) {
     let tracks = (first..first + count).filter_map(|position| {
         let id = database::track_at(order, position)?;
         Track::read(id).map(|track| track.place)
     });
     let origin = Origin::Tracks { order: order as u8, first: first as u16, count: count as u16 };
-    ctx.player.play(&mut ctx.drives, &mut ctx.settings, tracks, origin, index);
+    match index {
+        Some(index) => ctx.player.play(&mut ctx.drives, &mut ctx.settings, tracks, origin, index),
+        None => ctx.player.play_shuffled(&mut ctx.drives, &mut ctx.settings, tracks, origin),
+    }
 }
 
 /// Remet en file ce qui jouait dans la médiathèque, à la reprise.
 pub fn resume(ctx: &mut Context, origin: Origin, rank: usize) {
     if let Origin::Tracks { order, first, count } = origin {
-        start_tracks(ctx, Order::from_number(order), first as usize, count as usize, rank);
+        start_tracks(ctx, Order::from_number(order), first as usize, count as usize, Some(rank));
     }
 }
 
@@ -270,9 +292,12 @@ fn update(ctx: &mut Context) -> Header {
 
 /// Une ligne du panneau droit et son icône, lue d'avance.
 impl Line {
-    const EMPTY: Line = Line { label: Label::EMPTY, folder: false, playlist: false };
+    const EMPTY: Line = Line { label: Label::EMPTY, folder: false, playlist: false, shuffle: false };
 
     fn icon(&self, selected: bool) -> Image {
+        if self.shuffle {
+            return Image::ShuffleIcon;
+        }
         match (self.folder, self.playlist) {
             (true, _) => Image::ListFolder(selected),
             (_, true) => Image::ListPlaylist(selected),
@@ -311,7 +336,8 @@ impl Component for RightRows {
             if selected {
                 list::draw_empty(pack, Panel::Right, row, RowState::Selected);
             }
-            list::draw_image_at(pack, Panel::Right, row, ICON_RIGHT, ICON_RIGHT_TOP, line.icon(selected));
+            let (icon_x, icon_top) = if line.shuffle { (SHUFFLE_ICON_RIGHT, SHUFFLE_ICON_TOP) } else { (ICON_RIGHT, ICON_RIGHT_TOP) };
+            list::draw_image_at(pack, Panel::Right, row, icon_x, icon_top, line.icon(selected));
             list::append(Panel::Right, row, LABEL_RIGHT, line.label.as_slice(), theme::row_text(selected), LABEL_RIGHT_WIDTH);
         }
     }
@@ -461,7 +487,7 @@ impl LibraryScreen {
         self.show(ctx, dirty);
     }
 
-    fn play_tracks(&mut self, ctx: &mut Context, order: Order, first: usize, count: usize, index: usize) -> bool {
+    fn play_tracks(&mut self, ctx: &mut Context, order: Order, first: usize, count: usize, index: Option<usize>) -> bool {
         start_tracks(ctx, order, first, count, index);
         ctx.report_unreadable(|ctx| render_all(&*self, &mut ctx.pack));
         open_player(ctx)
@@ -471,7 +497,7 @@ impl LibraryScreen {
     fn enter(&mut self, ctx: &mut Context, level: Level, dirty: &mut Dirty) -> Nav {
         let cursor = level.cursor;
         let home = match level.rows {
-            Rows::Tracks(order, first, length) => self.play_tracks(ctx, order, first, length, cursor),
+            Rows::Tracks(order, first, length) => self.play_tracks(ctx, order, first, length, cursor.checked_sub(TRACKS_FIRST)),
             Rows::Playlists => match Playlist::read(cursor) {
                 Some(list) => playlist::run_over(ctx, list.place, &mut self.frame),
                 None => false,
@@ -488,9 +514,10 @@ impl LibraryScreen {
                 }
                 return Nav::Stay;
             }
-            Rows::Albums(order, group) if cursor == 0 => self.play_tracks(ctx, order, group.first, group.count, 0),
+            Rows::Albums(order, group) if cursor == 0 => self.play_tracks(ctx, order, group.first, group.count, None),
+            Rows::Albums(order, group) if cursor == 1 => self.play_tracks(ctx, order, group.first, group.count, Some(0)),
             Rows::Albums(order, group) => {
-                let (first, length) = Rows::album_range(order, &group, cursor - 1);
+                let (first, length) = Rows::album_range(order, &group, cursor - ALBUMS_FIRST);
                 self.push(ctx, level.title, Rows::Tracks(order, first, length), 0, dirty);
                 return Nav::Stay;
             }
@@ -628,7 +655,8 @@ pub fn run(ctx: &mut Context) {
 /// Retour depuis l'écran de lecture ouvert par l'onglet Lecture : la liste d'où vient le
 /// morceau, le curseur dessus, puis la médiathèque.
 pub fn back_to_origin(ctx: &mut Context, origin: Origin) {
-    let cursor = ctx.player.counter().0 as usize - 1;
+    // Le curseur sur le morceau, sous la ligne « Aléatoire ».
+    let cursor = ctx.player.counter().0 as usize - 1 + TRACKS_FIRST;
     let Origin::Tracks { order, first, count } = origin else { return run(ctx) };
     let order = Order::from_number(order);
     let section = match order {

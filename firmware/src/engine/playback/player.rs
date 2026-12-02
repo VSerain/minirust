@@ -121,6 +121,9 @@ pub struct Player {
     cover_key: (u32, u32),
     /// Change à chaque nouveau morceau : l'écran sait ainsi quand tout redessiner.
     serial: u32,
+    /// File lancée par une ligne « Aléatoire » : jouée dans le désordre, quel que soit le
+    /// mode de lecture choisi dans les réglages.
+    shuffled: bool,
 }
 
 impl Player {
@@ -144,6 +147,7 @@ impl Player {
             cover_size: None,
             cover_key: (0, 0),
             serial: 0,
+            shuffled: false,
         }
     }
 
@@ -218,6 +222,7 @@ impl Player {
 
     fn begin(&mut self, drives: &mut Drives, settings: &mut Settings, origin: Origin, index: usize) {
         self.origin = origin;
+        self.shuffled = false;
         self.index = index.min(self.count.saturating_sub(1));
         if self.count != 0 {
             self.start(drives, settings, false);
@@ -237,6 +242,21 @@ impl Player {
     /// D'où vient la file.
     pub fn origin(&self) -> Origin {
         self.origin
+    }
+
+    /// Joue toute la liste dans le désordre, depuis un morceau tiré au sort (ligne
+    /// « Aléatoire »). La file garde son ordre : la reprise et le retour à la liste
+    /// retrouvent le morceau à sa place.
+    pub fn play_shuffled(&mut self, drives: &mut Drives, settings: &mut Settings, tracks: impl Iterator<Item = TrackRef>, origin: Origin) {
+        self.fill(tracks);
+        let first = if self.count == 0 { 0 } else { playlist::random() as usize % self.count };
+        self.play_queue(drives, settings, origin, first);
+        self.shuffled = true;
+    }
+
+    /// Mode de lecture de la file en cours.
+    pub fn mode(&self, settings: &Settings) -> playlist::Mode {
+        if self.shuffled { playlist::Mode::Shuffle } else { playlist::mode(settings) }
     }
 
     /// Lance le morceau `index` d'une liste quelconque, comme celles de la médiathèque.
@@ -447,7 +467,7 @@ impl Player {
         if playing {
             return;
         }
-        match playlist::after_track(self.index, self.count, playlist::mode(settings)) {
+        match playlist::after_track(self.index, self.count, self.mode(settings)) {
             Some(index) => {
                 self.index = index;
                 self.start(drives, settings, false);
@@ -458,7 +478,7 @@ impl Player {
 
     fn next(&mut self, drives: &mut Drives, settings: &mut Settings) {
         if self.count != 0 {
-            self.index = playlist::next(self.index, self.count, playlist::mode(settings));
+            self.index = playlist::next(self.index, self.count, self.mode(settings));
             self.start(drives, settings, false);
         }
     }
@@ -470,7 +490,7 @@ impl Player {
             return self.seek(0);
         }
         if self.count != 0 {
-            self.index = playlist::previous(self.index, self.count, playlist::mode(settings));
+            self.index = playlist::previous(self.index, self.count, self.mode(settings));
             self.start(drives, settings, true);
         }
     }

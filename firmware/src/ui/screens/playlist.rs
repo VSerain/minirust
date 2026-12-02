@@ -3,11 +3,12 @@
 //! Le firmware d'origine lance la liste dès qu'on l'ouvre. Ici, on montre d'abord ses
 //! morceaux, par leur titre : Lecture sur un titre joue la liste à partir de lui, Lecture sur
 //! « Aléatoire » la joue dans le désordre. Choix voulu.
+//! La ligne « Aléatoire » porte l'icône de l'écran de lecture, pour ne pas passer pour un
+//! titre.
 use super::player::{self, Exit};
 use crate::engine::codecs::format::Format;
 use crate::engine::library::database::TrackRef;
 use crate::engine::library::m3u;
-use crate::engine::playback::playlist::random;
 use crate::engine::storage::folder;
 use crate::engine::storage::settings::Origin;
 use crate::engine::tags::Tags;
@@ -63,14 +64,6 @@ fn title(ctx: &mut Context, track: TrackRef) -> Label {
     }
 }
 
-/// Mélange les morceaux chargés, pour « Aléatoire ».
-fn shuffle(count: usize) {
-    for last in (1..count).rev() {
-        let other = random() as usize % (last + 1);
-        tracks().swap(last, other);
-    }
-}
-
 /// Le cadre autour de la liste : l'écran qui l'ouvre, porté sur le moteur de rendu. Il se
 /// remet à jour (volume, lecture) après l'écran de lecture.
 pub trait Frame: Layers {
@@ -95,7 +88,11 @@ impl Rows for Titles<'_> {
     }
 
     fn draw(&self, pack: &mut Pack, panel: Panel, row: usize, index: usize, selected: bool) {
-        list::draw_image_at(pack, panel, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
+        if index == 0 {
+            list::draw_image_at(pack, panel, row, super::library::SHUFFLE_ICON_RIGHT, super::library::SHUFFLE_ICON_TOP, Image::ShuffleIcon);
+        } else {
+            list::draw_image_at(pack, panel, row, ICON_OFFSET, ICON_TOP, Image::ListAudio(selected));
+        }
         list::append(panel, row, LABEL_OFFSET, self.page.get(index).as_slice(), theme::row_text(selected), LABEL_WIDTH);
     }
 }
@@ -139,20 +136,19 @@ impl Screen for PlaylistScreen<'_> {
             Event::Key(Key::Plus) => (cursor + rows - 1) % rows,
             Event::Key(Key::Back) => return Nav::Close,
             Event::Key(Key::Play) if self.count > 0 => {
-                let start = if cursor == 0 {
-                    shuffle(self.count);
-                    0
-                } else {
-                    cursor - 1
-                };
                 let origin = Origin::Playlist { folder: self.place.folder, offset: self.place.offset };
-                ctx.player.play(&mut ctx.drives, &mut ctx.settings, tracks()[..self.count].iter().copied(), origin, start);
+                let queue = tracks()[..self.count].iter().copied();
+                if cursor == 0 {
+                    ctx.player.play_shuffled(&mut ctx.drives, &mut ctx.settings, queue, origin);
+                } else {
+                    ctx.player.play(&mut ctx.drives, &mut ctx.settings, queue, origin, cursor - 1);
+                }
                 ctx.report_unreadable(|ctx| render_all(&*self, &mut ctx.pack));
                 if ctx.player.is_active() && matches!(player::run(ctx), Exit::Home) {
                     self.home = true;
                     return Nav::Close;
                 }
-                // Après « Aléatoire », la liste reprend son ordre.
+                // L'explorateur a pu reprendre sa mémoire, où la liste est rangée : on la relit.
                 self.count = load(ctx, self.place);
                 self.frame.refresh(ctx);
                 self.load_page(ctx);

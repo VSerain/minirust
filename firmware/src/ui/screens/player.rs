@@ -162,7 +162,7 @@ impl PlayerScreen {
             backdrop: Backdrop(REELS_LAYOUT.background),
             edges: Edges,
             counter: TrackCounter { current: 0, total: 0, height: digit_height },
-            status: PlayerStatus::of(&ctx.settings),
+            status: PlayerStatus::of(&ctx.settings, &ctx.player),
             title: Marquee::new(REELS_LAYOUT.title, Label::EMPTY),
             artist: Marquee::new(REELS_LAYOUT.artist, Label::EMPTY),
             album: Marquee::new(REELS_LAYOUT.album, Label::EMPTY),
@@ -219,7 +219,7 @@ impl PlayerScreen {
         let (current, total) = ctx.player.counter();
         self.counter.current = current;
         self.counter.total = total;
-        self.status = PlayerStatus::of(&ctx.settings);
+        self.status = PlayerStatus::of(&ctx.settings, &ctx.player);
         self.stream = ctx.player.stream().map(|stream| StreamParts {
             format: FormatLine::of(stream, self.layout.cover),
             badge: QualityBadge::of(&mut ctx.pack, stream, self.layout.cover),

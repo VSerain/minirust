@@ -1,6 +1,7 @@
 //! Ce que la barre du haut montre en plus sur l'écran de lecture : filtre, mode de
 //! répétition et égaliseur.
-use crate::engine::playback::playlist::{self, Mode};
+use crate::engine::playback::playlist::Mode;
+use crate::engine::playback::player::Player;
 use crate::engine::storage::settings::{Choice, Settings};
 use crate::resources::{Image, Pack};
 
@@ -20,8 +21,8 @@ pub struct PlayerStatus {
 }
 
 impl PlayerStatus {
-    pub fn of(settings: &Settings) -> PlayerStatus {
-        let repeat = match playlist::mode(settings) {
+    pub fn of(settings: &Settings, player: &Player) -> PlayerStatus {
+        let repeat = match player.mode(settings) {
             Mode::RepeatAll => (Image::RepeatAllIcon, REPEAT_Y),
             Mode::RepeatOne => (Image::RepeatOneIcon, REPEAT_Y),
             Mode::Sequential => (Image::SequentialIcon, REPEAT_Y),
