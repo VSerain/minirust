@@ -6,8 +6,7 @@
 //!
 //! - `ids.rs` : la liste des images et leur numéro dans le pack d'origine ;
 //! - `rock.rs` : la lecture du format de pack d'origine ;
-//! - `glyphs.rs` : la police d'origine, indexée par Unicode ;
-//! - `font.rs` : une police de secours, générée par `tools/make_font.py` ;
+//! - `glyphs.rs` : les polices, libres, indexées par Unicode (`firmware/fonts/`) ;
 //! - `texts.rs` : les textes de l'interface, dans chaque langue.
 //!
 //! Les fichiers eux-mêmes sont visibles dans `src/stock/`, voir son README. Si l'image

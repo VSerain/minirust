@@ -22,7 +22,7 @@ Trois couches, qui ne se mélangent pas :
 ```
 src/
   main.rs              démarrage et enchaînement des écrans
-  resources/           d'où viennent images, police et textes
+  resources/           d'où viennent images, polices et textes
   stock/               tout ce qui vient du firmware d'origine, en fichiers (voir son README)
   engine/
     storage/           FAT32, fichiers, supports, dossiers, réglages
@@ -35,12 +35,14 @@ src/
     components/        un fichier par élément visuel : il se dessine, c'est tout
     screens/           un fichier par écran ; les menus sont des tables
 decoders/              décodeurs écrits en Rust (FLAC), testés sur PC, pas encore branchés
+fonts/                 polices libres, au format du firmware (voir son README)
 ```
 
 ## Remplacer ce qui vient de l'origine
 
 - Une image : modifie le PNG dans `src/stock/images/` et relance `build.sh`.
-- Toutes les images, la police ou les textes : seul `src/resources/` est à changer.
+- Toutes les images ou les textes : seul `src/resources/` est à changer.
+- Les polices : `fonts/`, refaites par `../tools/make_fonts.py` (voir `fonts/README.md`).
 
 L'image produite contient des éléments FiiO : garde-la pour ton usage, ne la redistribue pas.
 Sans `src/stock/`, le firmware démarre quand même, avec des aplats. Les décodeurs ne viennent

@@ -12,14 +12,9 @@ IMAGE_MAGIC = b'ROCK26IMAGERES'
 IMAGE_HEADER, IMAGE_ENTRY = 32, 16
 # File offset and size of the sections after the code, see docs/HARDWARE_API.md.
 SECTIONS = {
-    'fonts/font_small.bin': (0x18C640, 0x201C06),
-    'fonts/font_ui.bin': (0x38E246, 0x211C06),
     'tables/charsets.bin': (0x59FE4C, 0x1CA34A),
     'text/menus.bin': (0x76A196, 0x2573A8),
 }
-FONT_UI_STRIDE, FONT_ROWS = 33, 16
-PREVIEW_COLUMNS = 64
-PREVIEW_RANGES = [(0x20, 0x180), (0x3040, 0x3100), (0x4E00, 0x4F00)]
 LANGUAGE_TABLE = 2
 TEXT_FIRST = 0x3A
 TEXT_STRIDE = 0x102
@@ -67,24 +62,6 @@ def images(data, out):
     return count
 
 
-def font_preview(font, out):
-    chars = [c for lo, hi in PREVIEW_RANGES for c in range(lo, hi)]
-    columns, cell = PREVIEW_COLUMNS, 17
-    height = (len(chars) + columns - 1) // columns * cell
-    width = columns * cell
-    rgb = bytearray(b'\x10\x18\x1c' * (width * height))
-    for n, c in enumerate(chars):
-        x0, y0 = n % columns * cell, n // columns * cell
-        glyph = font[c * FONT_UI_STRIDE:(c + 1) * FONT_UI_STRIDE]
-        for y in range(FONT_ROWS):
-            bits = glyph[2 * y] << 8 | glyph[2 * y + 1]
-            for x in range(16):
-                if bits >> (15 - x) & 1:
-                    at = ((y0 + y) * width + x0 + x) * 3
-                    rgb[at:at + 3] = b'\xf0\xf0\xf0'
-    png(out, width, height, bytes(rgb))
-
-
 def menu_text(menus, out):
     languages = struct.unpack_from('<H', menus, 0)[0]
     starts = struct.unpack_from(f'<{languages}I', menus, LANGUAGE_TABLE)
@@ -111,9 +88,6 @@ Pour le recréer : `python3 tools/extract_stock.py HIFIEC40.IMG firmware/src/sto
 | Dossier | Contenu | Utilisé par |
 |---|---|---|
 | `images/` | 1632 images PNG, `index.json` garde leur ordre | `src/resources/rock.rs`, `ids.rs` |
-| `fonts/font_ui.bin` | police de l'interface, 33 octets par caractère Unicode | `src/resources/glyphs.rs` |
-| `fonts/font_ui_apercu.png` | aperçu de cette police | à regarder |
-| `fonts/font_small.bin` | petite police, 32 octets par caractère | `src/resources/glyphs.rs` |
 | `text/menus.bin`, `menus.txt` | textes en 21 langues ; le numéro de ligne de `menus.txt` est celui de `Text(n)` | `src/resources/texts.rs` |
 | `tables/charsets.bin` | tables d'encodage (GBK...) | pas encore utilisées |
 '''
@@ -128,7 +102,6 @@ def main():
             f.write(data[offset:offset + size])
     with open(f'{out}/README.md', 'w', encoding='utf-8') as f:
         f.write(README)
-    font_preview(open(f'{out}/fonts/font_ui.bin', 'rb').read(), f'{out}/fonts/font_ui_apercu.png')
     languages = menu_text(open(f'{out}/text/menus.bin', 'rb').read(), f'{out}/text/menus.txt')
     print(f'{images(data, out)} images, {languages} langues -> {out}')
 

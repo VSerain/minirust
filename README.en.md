@@ -49,7 +49,7 @@ The `crates/…` paths and test tools (`tools/parcours.py`, `tools/perfdiff.py`,
 ## Building
 
 ```sh
-cp PATH/TO/HIFIEC40.IMG .   # once: its images, font, texts and decoders get extracted
+cp PATH/TO/HIFIEC40.IMG .   # once: its images and texts get extracted
 ./firmware/build.sh
 ```
 
@@ -72,10 +72,11 @@ rather than file names, `.m3u` playlists in the library. The full list is in
 
 ### What comes from the stock firmware
 
-Images, font, texts and some of the decoders are extracted from **your** copy of the
-official firmware (`tools/extract_stock.py`, into `firmware/src/stock/`, ignored by git).
-The `.IMG` files you build therefore contain them: **keep them for your own use, do not
-redistribute them**. This repository only publishes code.
+Images and texts are still extracted from **your** copy of the official firmware
+(`tools/extract_stock.py`, into `firmware/src/stock/`, ignored by git). The `.IMG` files you
+build therefore contain them: **keep them for your own use, do not redistribute them**.
+Decoders and fonts no longer come from stock: the fonts are free (`firmware/fonts/`, OFL
+license).
 
 ## Trying it on a real player
 

@@ -6,15 +6,15 @@ Without STOCK_DIR, the image holds only the code (diag/ uses this), still padded
 
 With STOCK_DIR, also writes MINIRUST.IMG next to OUT.IMG: the same image for the 512 MB model.
 
-STOCK_DIR is what extract_stock.py produced: images, font and texts are built from those
-files. Audio is decoded by our core 1 program (firmware/core1), taken from the folder named
+STOCK_DIR is what extract_stock.py produced: images and texts are built from those files.
+Fonts come from firmware/fonts (see its README). Audio is decoded by our core 1 program (firmware/core1), taken from the folder named
 by the MINIRUST_CORE1 variable. The result contains FiiO content: fine for personal use,
 not to redistribute.
 
 Size, build date and CRC follow stock images, but it is NOT safe to flash on a player yet:
 see "Avant tout essai sur un vrai lecteur" in docs/ROADMAP_FIRMWARE.md.
 """
-import json, shutil, struct, subprocess, sys, tempfile, time, os, zlib
+import gzip, json, shutil, struct, subprocess, sys, tempfile, time, os, zlib
 LOAD_BASE, CODE_EXEC, DATA_EXEC = 0x03050000, 0x03050000, 0x03004000
 TABLE, MODULES = 0x208, 2
 elf, out = sys.argv[1:3]
@@ -236,20 +236,31 @@ struct.pack_into('<8I', img, TABLE, code_load, CODE_EXEC, len(code), data_load, 
 struct.pack_into('<8I', img, TABLE + 32, filler_load, 0x0307A000, FILLER, filler_load + FILLER, 0x0301E000, FILLER, 0x0301E000 + FILLER, 0)
 img[first:first + len(code)] = code
 img[first + len(code):first + len(code) + len(data)] = data
+# Zones après le code, chacune à son adresse fixe, dans l'ordre : chacune doit finir avant la
+# suivante. Le firmware (MINIRUST_CORE1 donné) a notre programme du cœur 1 et nos polices ;
+# STOCK_DIR ajoute ce qui vient encore de l'origine : images, textes, bobines.
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'firmware', 'fonts')
 core1 = os.environ.get('MINIRUST_CORE1')
+zones = []
 if core1:
-    img = img.ljust(CODEC_OFFSET, b'\0')[:CODEC_OFFSET] if len(img) <= CODEC_OFFSET else sys.exit('code trop gros')
-    img += codec_area(core1)
+    zones += [(CODEC_OFFSET, 'programme du cœur 1', codec_area(core1))]
 if stock:
-    img = img.ljust(PACK_OFFSET, b'\0') + image_pack(stock)
-    assert len(img) <= FONT_OFFSET, 'pack images trop gros'
-    img = img.ljust(FONT_OFFSET, b'\0') + open(f'{stock}/fonts/font_ui.bin', 'rb').read()
-    assert len(img) <= TEXT_OFFSET, 'police trop grosse'
-    img = img.ljust(TEXT_OFFSET, b'\0') + open(f'{stock}/text/menus.bin', 'rb').read()
-    assert len(img) <= SMALL_FONT_OFFSET, 'textes trop gros'
-    img = img.ljust(SMALL_FONT_OFFSET, b'\0') + open(f'{stock}/fonts/font_small.bin', 'rb').read()
-    assert len(img) <= REELS_OFFSET, 'petite police trop grosse'
-    img = img.ljust(REELS_OFFSET, b'\0') + reel_patches(stock)
+    zones += [(PACK_OFFSET, 'pack images', image_pack(stock))]
+if core1:
+    zones += [(FONT_OFFSET, 'police', gzip.open(os.path.join(FONTS, 'ui.bin.gz')).read())]
+if stock:
+    zones += [(TEXT_OFFSET, 'textes', open(f'{stock}/text/menus.bin', 'rb').read())]
+if core1:
+    zones += [(SMALL_FONT_OFFSET, 'petite police', gzip.open(os.path.join(FONTS, 'small.bin.gz')).read())]
+if stock:
+    zones += [(REELS_OFFSET, 'bobines', reel_patches(stock))]
+for (offset, name, blob), next_offset in zip(zones, [z[0] for z in zones[1:]] + [IMAGE_BYTES]):
+    if len(img) > offset:
+        sys.exit(f'{name} : la zone précédente déborde')
+    img = img.ljust(offset, b'\0') + blob
+    assert len(img) <= next_offset, f'{name} trop gros'
+
+
 def crc(data):
     table = []
     for byte in range(256):

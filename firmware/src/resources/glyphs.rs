@@ -1,4 +1,5 @@
-//! Caractères des polices d'origine, rangés par numéro Unicode.
+//! Caractères des polices, rangés par numéro Unicode : polices libres converties par
+//! `tools/make_fonts.py`, voir `firmware/fonts/README.md`.
 //!
 //! La police normale fait 33 octets par caractère : 16 lignes de 16 bits, puis la
 //! largeur. La petite en fait 32 : 12 lignes, puis la largeur au 25e octet. Elles sont
@@ -20,10 +21,6 @@ pub const ROWS: usize = 16;
 pub const SMALL_ROWS: usize = 12;
 const WIDTH_MASK: u8 = 0x1F;
 const CACHE_SLOTS: usize = 256;
-/// Largeur d'une espace, le seul caractère dont le fichier ne dit rien d'utile.
-const UI_SPACE_WIDTH: u8 = 8;
-const SMALL_SPACE_WIDTH: u8 = 6;
-const SPACE: u16 = 0x20;
 /// Signature : les lignes du caractère « A », absent si la police manque.
 const PROBE: u16 = 0x41;
 
@@ -52,9 +49,9 @@ static mut CACHE: [Slot; CACHE_SLOTS] = [EMPTY; CACHE_SLOTS];
 static mut AVAILABLE: Option<bool> = None;
 
 fn read(font: Font, code: u16) -> Option<Glyph> {
-    let (first_lba, stride, width_at, rows, space) = match font {
-        Font::Ui => (UI_LBA, UI_STRIDE, UI_WIDTH_AT, ROWS, UI_SPACE_WIDTH),
-        Font::Small => (SMALL_LBA, SMALL_STRIDE, SMALL_WIDTH_AT, SMALL_ROWS, SMALL_SPACE_WIDTH),
+    let (first_lba, stride, width_at, rows) = match font {
+        Font::Ui => (UI_LBA, UI_STRIDE, UI_WIDTH_AT, ROWS),
+        Font::Small => (SMALL_LBA, SMALL_STRIDE, SMALL_WIDTH_AT, SMALL_ROWS),
     };
     let host = Host { base: EMMC };
     let at = code as u32 * stride;
@@ -67,9 +64,6 @@ fn read(font: Font, code: u16) -> Option<Glyph> {
     let mut glyph = Glyph { width: data[width_at] & WIDTH_MASK, rows: [0; ROWS] };
     for (row, bytes) in glyph.rows.iter_mut().take(rows).zip(data.chunks_exact(2)) {
         *row = (bytes[0] as u16) << 8 | bytes[1] as u16;
-    }
-    if code == SPACE {
-        glyph.width = space;
     }
     Some(glyph)
 }
@@ -86,9 +80,9 @@ fn available() -> bool {
 /// Hauteur où la police de secours pose ses caractères dans la ligne de 16 pixels.
 const FALLBACK_TOP: usize = 5;
 
-/// Secours si la police d'origine manque dans la flash : la petite police de la console de
-/// démarrage, déjà dans le code (5×7, majuscules). Une police complète intégrée pesait 7 Ko
-/// pour un cas qui n'arrive pas avec nos images, qui portent toujours la police d'origine.
+/// Secours si la police manque dans la flash : la petite police de la console de démarrage,
+/// déjà dans le code (5×7, majuscules). Une police complète intégrée pesait 7 Ko pour un cas
+/// qui n'arrive pas avec nos images, qui portent toujours leurs polices.
 fn fallback(code: u16) -> Glyph {
     let columns = console_font::glyph(if code < 0x80 { code as u8 } else { b'?' });
     let mut rows = [0u16; ROWS];
