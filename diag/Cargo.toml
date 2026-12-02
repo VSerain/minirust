@@ -2,6 +2,7 @@
 name = "echo-diag"
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 description = "Firmware de diagnostic de l'Echo Mini : processeur, fréquence et RAM du vrai lecteur"
 
 [[bin]]

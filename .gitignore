@@ -1,10 +1,8 @@
 target/
 *.IMG
-web/echo.wasm
 out/
+# Contenu extrait du firmware d'origine : appartient à FiiO, jamais dans git
 firmware/src/stock/
-# Notice de mise à jour de Snowsky, gardée en local
-Read me.txt
 
 # Cache Python des outils
 __pycache__/
@@ -16,5 +14,5 @@ diag/blink/*.elf
 # Version de diagnostic du firmware
 firmware/etapes/
 
-# Captures du vrai lecteur, gardées en local
-IMG_Hardware/
+# Programme du cœur 1 compilé
+firmware/core1/out/
