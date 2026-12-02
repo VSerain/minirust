@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>minirust — open-source custom firmware for the Snowsky Echo Mini (Rust)</title>
+<meta name="description" content="minirust is a free, unofficial custom firmware for the Snowsky Echo Mini music player, written in Rust, with a hardware SDK and minirust-emu, an Echo Mini emulator that runs in your browser.">
+<link rel="canonical" href="https://vserain.github.io/minirust/">
+<link rel="alternate" hreflang="en" href="https://vserain.github.io/minirust/">
+<link rel="alternate" hreflang="fr" href="https://vserain.github.io/minirust/fr/">
+<link rel="alternate" hreflang="x-default" href="https://vserain.github.io/minirust/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0f1115">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="minirust">
+<meta property="og:title" content="minirust — open-source custom firmware for the Snowsky Echo Mini">
+<meta property="og:description" content="Free, unofficial Rust firmware for the Snowsky Echo Mini, a hardware SDK, and a browser-based emulator.">
+<meta property="og:url" content="https://vserain.github.io/minirust/">
+<meta property="og:image" content="https://vserain.github.io/minirust/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "minirust",
+      "description": "Free, unofficial custom firmware for the Snowsky Echo Mini music player, written in Rust, with a hardware SDK.",
+      "codeRepository": "https://github.com/VSerain/minirust",
+      "programmingLanguage": "Rust",
+      "license": "https://spdx.org/licenses/MIT.html",
+      "targetProduct": { "@type": "Product", "name": "Snowsky Echo Mini" },
+      "author": { "@type": "Person", "name": "Victor Serain" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "minirust-emu",
+      "description": "Unofficial emulator for the Snowsky Echo Mini (Rockchip RKnano), in Rust, for the browser and the command line.",
+      "codeRepository": "https://github.com/VSerain/minirust-emu",
+      "programmingLanguage": "Rust",
+      "license": "https://spdx.org/licenses/MIT.html",
+      "author": { "@type": "Person", "name": "Victor Serain" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is minirust an official Snowsky or FiiO firmware?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. minirust is an independent, unofficial project. It is neither affiliated with nor endorsed by FiiO or Snowsky." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I download a ready-made firmware image?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. The firmware reuses images, font, texts and some decoders from the official update, so you build it yourself from your own copy of the official firmware. Built images must not be redistributed." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I go back to the stock firmware?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Flash the official image for your model with the same MaskRom script." }
+        },
+        {
+          "@type": "Question",
+          "name": "Is it Rockbox?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. minirust is a new firmware written from scratch in Rust for the Echo Mini's Rockchip RKnano chip. It is not based on Rockbox." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">minirust</a>
+    <nav>
+      <a href="#projects">Projects</a>
+      <a href="#features">Features</a>
+      <a href="#start">Get started</a>
+      <a href="#faq">FAQ</a>
+      <a class="lang" href="fr/" hreflang="fr" lang="fr">Français</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero" style="border-top:0">
+    <div class="wrap">
+      <div>
+        <span class="eyebrow">Unofficial · open source · Rust</span>
+        <h1>Custom firmware and emulator for the Snowsky Echo Mini</h1>
+        <p class="lead">
+          <strong>minirust</strong> is a free firmware for the Snowsky Echo Mini music player,
+          rewritten from scratch in Rust, with the hardware SDK it is built on.
+          <strong>minirust-emu</strong> emulates the player in your browser, so you can run
+          the stock firmware or your own without touching the device.
+        </p>
+        <div class="actions">
+          <a class="btn primary" href="https://github.com/VSerain/minirust">
+            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            minirust firmware
+          </a>
+          <a class="btn" href="https://github.com/VSerain/minirust-emu">minirust-emu emulator</a>
+        </div>
+      </div>
+      <figure>
+        <svg viewBox="0 0 320 420" role="img" aria-label="Drawing of a small portable music player">
+          <defs>
+            <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232834"/><stop offset="1" stop-color="#161a22"/></linearGradient>
+          </defs>
+          <rect x="40" y="10" width="240" height="400" rx="34" fill="url(#body)" stroke="#2f3644" stroke-width="2"/>
+          <rect x="62" y="34" width="196" height="150" rx="10" fill="#0b0d11" stroke="#2f3644"/>
+          <text x="78" y="62" fill="#e7e9ee" font-family="ui-monospace,Menlo,monospace" font-size="14" font-weight="700">minirust</text>
+          <rect x="78" y="76" width="164" height="22" rx="4" fill="#e2553a" opacity="0.9"/>
+          <rect x="86" y="84" width="96" height="6" rx="3" fill="#fff"/>
+          <rect x="86" y="110" width="120" height="6" rx="3" fill="#59617a"/>
+          <rect x="86" y="128" width="84" height="6" rx="3" fill="#59617a"/>
+          <rect x="86" y="146" width="104" height="6" rx="3" fill="#59617a"/>
+          <rect x="78" y="166" width="164" height="4" rx="2" fill="#262b36"/>
+          <rect x="78" y="166" width="70" height="4" rx="2" fill="#e2553a"/>
+          <circle cx="160" cy="290" r="72" fill="#1b1f28" stroke="#2f3644" stroke-width="2"/>
+          <circle cx="160" cy="290" r="30" fill="#232834" stroke="#e2553a" stroke-width="3"/>
+          <path d="M152 278 L172 290 L152 302 Z" fill="#e7e9ee"/>
+          <path d="M160 226 v12 M160 342 v12 M96 290 h12 M212 290 h12" stroke="#59617a" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+      </figure>
+    </div>
+  </section>
+
+  <section id="projects">
+    <div class="wrap">
+      <h2>Two projects</h2>
+      <p class="intro">
+        The emulator came first: it was used to work out how the Echo Mini's hardware behaves
+        (a Rockchip RKnano chip with two Cortex-M3 cores and two CS43131 DACs). That knowledge
+        became an SDK, and the SDK became a new firmware.
+      </p>
+      <div class="cards">
+        <article class="card">
+          <div class="tag">github.com/VSerain/minirust</div>
+          <h3>minirust — firmware &amp; SDK</h3>
+          <p>A complete firmware for the Echo Mini, written in Rust, and the hardware SDK you can use to write your own.</p>
+          <ul>
+            <li>Runs on a real 512 MB player: UI, sound, keys, SD card, USB</li>
+            <li>MP3 and FLAC decoded by our own program on the second core</li>
+            <li>Hardware reference documentation (<code>HARDWARE_API.md</code>)</li>
+            <li>Diagnostic firmware and loading over USB, without flashing</li>
+          </ul>
+          <a class="btn" href="https://github.com/VSerain/minirust">View on GitHub →</a>
+        </article>
+        <article class="card">
+          <div class="tag">github.com/VSerain/minirust-emu</div>
+          <h3>minirust-emu — emulator</h3>
+          <p>An Echo Mini emulator in Rust, compiled to WebAssembly for the browser, with a command-line version for tests.</p>
+          <ul>
+            <li>Runs the stock firmware unmodified, or your own build</li>
+            <li>Screen, keys, sound, internal memory, SD card, USB, simulated Bluetooth</li>
+            <li>Pixel-by-pixel comparison of two firmwares, CPU and memory profiling</li>
+            <li>Thumb-2 CPU checked instruction by instruction against Unicorn</li>
+          </ul>
+          <a class="btn" href="https://github.com/VSerain/minirust-emu">View on GitHub →</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>What the firmware does</h2>
+      <p class="intro">It recreates the behaviour of the official firmware, and adds a few things of its own.</p>
+      <div class="features">
+        <div class="feature"><h3>Media library</h3><p>Artists, albums, genres, all tracks and <code>.m3u</code> playlists, one library for internal memory and SD card.</p></div>
+        <div class="feature"><h3>Real shuffle</h3><p>“Shuffle” at the top of every list: each track plays once before any repeats.</p></div>
+        <div class="feature"><h3>Playback screen</h3><p>Cover art, synced lyrics, format and bit-rate, resume where you left off.</p></div>
+        <div class="feature"><h3>Sound</h3><p>Equalizer presets and a custom EQ, filters, gain, left/right balance.</p></div>
+        <div class="feature"><h3>Bluetooth &amp; USB</h3><p>Bluetooth headsets, USB mass storage to copy music, with a transfer counter on screen.</p></div>
+        <div class="feature"><h3>21 languages</h3><p>The menus, themes and clock of the original, in every language it ships.</p></div>
+      </div>
+      <h3 style="margin-top:2.4rem">Status</h3>
+      <ul class="status">
+        <li><span class="dot ok"></span>Runs on a real Echo Mini 512 MB: interface, sound, keys, SD card, USB storage.</li>
+        <li><span class="dot ok"></span>MP3 and FLAC decoded on the second core by our own code.</li>
+        <li><span class="dot warn"></span>The 8 GB model has not been tried on hardware yet.</li>
+        <li><span class="dot warn"></span>AAC, OGG and other formats still use the stock decoders.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="start">
+    <div class="wrap">
+      <h2>Get started</h2>
+      <p class="intro">You need Rust, Python 3 and <strong>your own copy</strong> of the official Echo Mini update, downloaded from Snowsky.</p>
+      <div class="steps">
+        <div class="step">
+          <div>
+            <h3>Try the emulator</h3>
+            <p>Build it, open the page, and drop a firmware image into it.</p>
+<pre><code>git clone https://github.com/VSerain/minirust-emu
+cd minirust-emu &amp;&amp; ./serve.sh   # then open http://127.0.0.1:8123</code></pre>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h3>Build the firmware</h3>
+            <p>Its images, font and texts are extracted from your copy of the official update.</p>
+<pre><code>git clone https://github.com/VSerain/minirust
+cd minirust
+cp PATH/TO/HIFIEC40.IMG .
+./firmware/build.sh   # HIFIRUST.IMG (8 GB) and MINIRUST.IMG (512 MB)</code></pre>
+          </div>
+        </div>
+        <div class="step">
+          <div>
+            <h3>Run it in the emulator, then on a spare player</h3>
+            <p>Flash only through MaskRom mode with <code>tools/flash_maskrom.sh</code>, on a player you can afford to recover. The official image flashes back the same way.</p>
+          </div>
+        </div>
+      </div>
+      <div class="notice">
+        <strong>Read before flashing.</strong> Never drop a modified image into the player's storage:
+        the built-in updater can loop forever. Images you build contain FiiO's assets: keep them
+        for yourself and do not share them.
+      </div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <h2>FAQ</h2>
+      <details><summary>Is minirust an official Snowsky or FiiO firmware?</summary><p>No. It is an independent, unofficial project, neither affiliated with nor endorsed by FiiO or Snowsky.</p></details>
+      <details><summary>Can I download a ready-made firmware image?</summary><p>No. The firmware reuses images, font, texts and some decoders from the official update, so you build it yourself from your own copy. Built images must not be redistributed.</p></details>
+      <details><summary>Can I go back to the stock firmware?</summary><p>Yes: flash the official image for your model with the same MaskRom script.</p></details>
+      <details><summary>Is it Rockbox?</summary><p>No. minirust is a new firmware written from scratch in Rust for the Echo Mini's Rockchip RKnano chip. It is not based on Rockbox.</p></details>
+      <details><summary>Can I write my own firmware?</summary><p>Yes, that is what the SDK and <code>HARDWARE_API.md</code> are for, and the emulator lets you test it safely first.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>minirust and minirust-emu are licensed under MIT OR Apache-2.0. The Helix MP3 decoder keeps its own licenses (RPSL, RCSL).</p>
+    <p>Unofficial project, not affiliated with or endorsed by FiiO or Snowsky. “Snowsky” and “Echo Mini” are trademarks of their respective owners, used only to identify the device.</p>
+    <p><a href="fr/" hreflang="fr" lang="fr">Version française</a> · <a href="https://github.com/VSerain">Victor Serain</a></p>
+  </div>
+</footer>
+
+</body>
+</html>
